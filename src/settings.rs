@@ -75,6 +75,8 @@ struct Settings {
     ffmpeg_source: String,
     /// The ffmpeg executable picked for "custom"; empty until chosen.
     ffmpeg_custom_path: String,
+    /// Automatically install missing media packages (yt-dlp, FFmpeg, Deno) and keep them updated.
+    auto_manage_helpers: bool,
     /// Max simultaneous connections per host across all downloads (0 = off).
     per_host_conns: usize,
     /// Where unfinished downloads are kept (empty = next to the file).
@@ -156,6 +158,7 @@ impl Default for Settings {
             ytdlp_custom_path: String::new(),
             ffmpeg_source: "managed".to_string(),
             ffmpeg_custom_path: String::new(),
+            auto_manage_helpers: true,
             per_host_conns: 0,
             temp_dir: String::new(),
             sounds: false,
@@ -267,6 +270,9 @@ fn load() -> Settings {
     }
     if let Some(x) = g("ffmpeg_custom_path").and_then(|x| x.as_str()) {
         s.ffmpeg_custom_path = x.to_string();
+    }
+    if let Some(b) = g("auto_manage_helpers").and_then(|x| x.as_bool()) {
+        s.auto_manage_helpers = b;
     }
     s.logins = crate::model::site_logins();
     s.remote = crate::model::load_remote_config();
@@ -422,6 +428,7 @@ fn save(s: &Settings) -> bool {
     set(obj, "ytdlp_custom_path", s.ytdlp_custom_path.clone().into());
     set(obj, "ffmpeg_source", s.ffmpeg_source.clone().into());
     set(obj, "ffmpeg_custom_path", s.ffmpeg_custom_path.clone().into());
+    set(obj, "auto_manage_helpers", s.auto_manage_helpers.into());
     set(obj, "per_host_conns", (s.per_host_conns as u64).into());
     set(obj, "temp_dir", s.temp_dir.trim().to_string().into());
     if s.logins != crate::model::site_logins() {
@@ -500,6 +507,18 @@ struct SettingsApp {
     /// The tools install (run on the yt-dlp channel) is writing ffmpeg.
     ffmpeg_installing: bool,
     ffmpeg_rx: Option<std::sync::mpsc::Receiver<(String, crate::engine::FfmpegInfo)>>,
+    /// One-click "Install / Update All Packages" job with live streaming status.
+    all_helpers_busy: bool,
+    all_helpers_msg: String,
+    all_helpers_rx: Option<
+        std::sync::mpsc::Receiver<(
+            bool,
+            String,
+            Option<crate::engine::YtdlpInfo>,
+            Option<crate::engine::FfmpegInfo>,
+        )>,
+    >,
+    open_auto_helpers: bool,
     /// Which plugin cards are expanded (yt-dlp starts open, like the concept).
     plugins_open: [bool; 3],
     // Open/closed state of the Download-Engine cards. The pane is long, so every
@@ -662,6 +681,10 @@ pub fn run() -> eframe::Result<()> {
         ffmpeg_busy: false,
         ffmpeg_installing: false,
         ffmpeg_rx: None,
+        all_helpers_busy: false,
+        all_helpers_msg: String::new(),
+        all_helpers_rx: None,
+        open_auto_helpers: true,
         plugins_open: [true, false, false],
         open_storage: false,
         open_capture: true,
@@ -788,6 +811,29 @@ impl eframe::App for SettingsApp {
                 self.ffmpeg_busy = false;
             }
         }
+        if let Some(rx) = &self.all_helpers_rx {
+            let mut finished = None;
+            while let Ok((done, msg, yt, ff)) = rx.try_recv() {
+                if done {
+                    finished = Some((msg, yt, ff));
+                } else if !msg.is_empty() {
+                    self.all_helpers_msg = msg;
+                }
+            }
+            if let Some((msg, yt, ff)) = finished {
+                self.all_helpers_rx = None;
+                self.all_helpers_busy = false;
+                if !msg.is_empty() {
+                    self.all_helpers_msg = msg;
+                }
+                if let Some(i) = yt {
+                    self.ytdlp = Some(i);
+                }
+                if let Some(f) = ff {
+                    self.ffmpeg = Some(f);
+                }
+            }
+        }
         if let Some(rx) = &self.debrid_rx {
             if let Ok(res) = rx.try_recv() {
                 self.debrid_rx = None;
@@ -890,10 +936,15 @@ impl eframe::App for SettingsApp {
                     });
             });
 
-        // The plugin probe runs on a worker thread: keep repainting while it
-        // is pending so its answer appears without a mouse move.
-        if self.ytdlp_busy || self.ffmpeg_busy || self.debrid_busy {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        // The plugin probe / installer runs on a worker thread: keep repainting while
+        // pending so live percentages and results appear without moving the mouse.
+        if self.ytdlp_busy
+            || self.ffmpeg_busy
+            || self.debrid_busy
+            || self.deno_rx.is_some()
+            || self.all_helpers_busy
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(160));
         }
     }
 }
@@ -2926,9 +2977,69 @@ impl SettingsApp {
         h2(ui, "Plugins");
         hint(
             ui,
-            "Each plugin is its own card. Name, version and date sit on one row.",
+            "Media packages (yt-dlp, FFmpeg, and JavaScript runtime) are automatically installed and kept up to date.",
         );
         ui.add_space(12.0);
+
+        let mut start_all = false;
+        let busy_all = self.all_helpers_busy || self.ytdlp_busy || self.ffmpeg_busy || self.deno_rx.is_some();
+        let all_busy_now = self.all_helpers_busy;
+        let all_msg = self.all_helpers_msg.clone();
+        let mut auto_on = self.s.auto_manage_helpers;
+        let mut auto_toggled = false;
+        card(ui, "Media Engine Auto-Setup", Some("Recommended"), &mut self.open_auto_helpers, |ui| {
+            if checkbox(
+                ui,
+                &mut auto_on,
+                "Automatically install missing packages & check for daily updates (yt-dlp, FFmpeg, JS Runtime)",
+                14.0,
+                11.5,
+                true,
+            ) {
+                auto_toggled = true;
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_enabled_ui(!busy_all, |ui| {
+                    if btn_icon(ui, "\u{e2c4}", "Install / Update All Packages", true).clicked() {
+                        start_all = true;
+                    }
+                });
+                if all_busy_now {
+                    ui.add(egui::Spinner::new().size(14.0));
+                }
+            });
+            if !all_msg.is_empty() {
+                ui.add_space(6.0);
+                wrapped(ui, all_msg.as_str(), reg(10.0), t.accent);
+            }
+        });
+        if auto_toggled {
+            self.s.auto_manage_helpers = auto_on;
+            crate::model::ui_pref_set_bool("auto_manage_helpers", auto_on);
+        }
+        if start_all && !busy_all {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.all_helpers_rx = Some(rx);
+            self.all_helpers_busy = true;
+            self.all_helpers_msg = "Checking media packages…".to_string();
+            std::thread::spawn(move || {
+                let tx_prog = tx.clone();
+                let summary = crate::engine::bootstrap_helpers_blocking(true, move |m| {
+                    let _ = tx_prog.send((false, m, None, None));
+                });
+                let msg = if summary.is_empty() {
+                    "✓ All media packages are installed and up to date.".to_string()
+                } else {
+                    format!("✓ {}", summary.join(" · "))
+                };
+                let yt = crate::engine::ytdlp_info();
+                let ff = crate::engine::ffmpeg_info();
+                let _ = tx.send((true, msg, Some(yt), Some(ff)));
+            });
+        }
+        ui.add_space(10.0);
 
         self.plugin_card_ytdlp(ui);
         ui.add_space(10.0);
@@ -3245,7 +3356,7 @@ impl SettingsApp {
                             ui.add_space(4.0);
                             wrapped(
                                 ui,
-                                "This copy is past its 30-day refresh window — press Re-download.",
+                                "This copy is older than 7 days — press Update yt-dlp (or enable Auto-Setup).",
                                 reg(9.0),
                                 pl().warning,
                             );

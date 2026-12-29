@@ -134,8 +134,36 @@ pub async fn analyze_video_with_opts(
     opts: &crate::engine::EngineOpts,
     vopts: &VideoAnalyzeOpts,
 ) -> Result<VideoMetadata> {
+    analyze_video_with_progress(url, opts, vopts, |_| {}).await
+}
+
+/// Same as `analyze_video_with_opts`, reporting live setup/analysis status messages
+/// (e.g., `"Installing yt-dlp… 45%"`, `"Installing JS Runtime…"`, `"Analyzing stream…"`).
+pub async fn analyze_video_with_progress<F>(
+    url: &str,
+    opts: &crate::engine::EngineOpts,
+    vopts: &VideoAnalyzeOpts,
+    on_status: F,
+) -> Result<VideoMetadata>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    let on_status = std::sync::Arc::new(on_status);
     let client = opts.build_client()?;
-    let exe = crate::engine::ensure_ytdlp(&client).await?;
+    let cb1 = std::sync::Arc::clone(&on_status);
+    let exe = crate::engine::ensure_ytdlp_with_progress(&client, move |msg| cb1(msg)).await?;
+
+    // Ensure a JS runtime (Node 22+ or portable Deno) is ready for YouTube challenges.
+    let js_rt = if let Some(rt) = crate::engine::js_runtime_path() {
+        Some(rt)
+    } else if is_youtube_url(url) {
+        let cb2 = std::sync::Arc::clone(&on_status);
+        crate::engine::ensure_js_runtime_with_progress(&client, move |msg| cb2(msg)).await
+    } else {
+        None
+    };
+
+    on_status("Analyzing stream with yt-dlp… please wait".to_string());
 
     let mut cmd = tokio::process::Command::new(exe);
     cmd.kill_on_drop(true);
@@ -159,7 +187,7 @@ pub async fn analyze_video_with_opts(
         cmd.arg("--cookies-from-browser").arg(browser);
     }
 
-    if let Some((name, path)) = crate::engine::js_runtime_path() {
+    if let Some((name, path)) = js_rt {
         cmd.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
     if let Some(p) = opts.effective_proxy(url) {
@@ -168,9 +196,9 @@ pub async fn analyze_video_with_opts(
 
     cmd.arg(url).stdin(std::process::Stdio::null());
 
-    let out = tokio::time::timeout(std::time::Duration::from_secs(45), cmd.output())
+    let out = tokio::time::timeout(std::time::Duration::from_secs(60), cmd.output())
         .await
-        .map_err(|_| anyhow!("Video analysis timed out after 45 seconds"))??;
+        .map_err(|_| anyhow!("Video analysis timed out after 60 seconds"))??;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);

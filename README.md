@@ -16,15 +16,15 @@ yt-dlp, and an extension that works with the app — or on its own.
 
 <br>
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows-00e5ff?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00yIDQuMmw4LjUtMS4ydjguNEgyek0xMS42IDIuOUwyMiAxLjV2OS45SDExLjZ6TTIgMTIuNmg4LjVWMjFMMiAxOS44ek0xMS42IDEyLjZIMjJ2OS45bC0xMC40LTEuNHonLz48L3N2Zz4=)](https://github.com/cathaxor/cx-downloader/releases/download/v1.1.0/CXDownloader-Setup-1.1.0.exe)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-00e5ff?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00yIDQuMmw4LjUtMS4ydjguNEgyek0xMS42IDIuOUwyMiAxLjV2OS45SDExLjZ6TTIgMTIuNmg4LjVWMjFMMiAxOS44ek0xMS42IDEyLjZIMjJ2OS45bC0xMC40LTEuNHonLz48L3N2Zz4=)](https://github.com/cathaxor/cx-downloader/releases/download/v1.2.0/CXDownloader-Setup-1.2.0.exe)
 &nbsp;
-[![Download for macOS](https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.1.0/CXDownloader-1.1.0-macos-Universal.zip)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.2.0/CXDownloader-1.2.0-macos-Universal.zip)
 &nbsp;
-[![Download for Linux](https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/tag/v1.1.0)
+[![Download for Linux](https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/tag/v1.2.0)
 
-[![Chrome / Edge extension](https://img.shields.io/badge/Extension-Chrome%20%2F%20Edge-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.1.0/CXDownloader-Extension-Chrome-Edge-1.1.0.zip)
+[![Chrome / Edge extension](https://img.shields.io/badge/Extension-Chrome%20%2F%20Edge-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.2.0/CXDownloader-Extension-Chrome-Edge-1.2.0.zip)
 &nbsp;
-[![Firefox extension](https://img.shields.io/badge/Extension-Firefox-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.1.0/CXDownloader-Firefox-1.1.0.xpi)
+[![Firefox extension](https://img.shields.io/badge/Extension-Firefox-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.2.0/CXDownloader-Firefox-1.2.0.xpi)
 
 <sub>Windows 10/11 · macOS 12+ (Apple Silicon & Intel) · Linux x86-64 (DEB, RPM, AppImage) · <a href="https://github.com/cathaxor/cx-downloader/releases">all releases</a></sub>
 
@@ -36,8 +36,9 @@ yt-dlp, and an extension that works with the app — or on its own.
 
 ---
 
-## ✨ What's new in 1.1.0 — Modern Fluent / Linear Redesign
+## ✨ What's new in 1.2.0 — Bundled Media Engine & Auto-Updater
 
+- **Bundled `yt-dlp` + Zero-Config Media Engine**: `yt-dlp` is now bundled directly inside `CXDownloader-Setup-1.2.0.exe`, Windows Portable ZIP, macOS Universal `.app`, and Linux DEB/RPM/AppImage packages (`bin/`). Setup Wizard and CX Downloader automatically install missing `FFmpeg` + `ffprobe` and portable `Deno` JS Runtime with live progress and keep everything updated daily via rate-limit-free GitHub release checks.
 - **Complete Modern Fluent / Linear UI Redesign**: Edge-to-edge spacious `1120×660` workspace with a clean borderless left navigation rail, layered deep-slate Dark & crisp Light themes, and cohesive Electric Blue (`#2563eb` / `#38bdf8`) accents across every window, dialog, Settings pane, Setup Wizard, Browser Extension popup, and Remote Web Dashboard.
 - **Smooth Anti-Aliased Icons & Labeled Toolbar**: Replaced rough stroke drawings and mystery unlabeled buttons with smooth Material Icons paired with clear text labels (`+ Add URL`, `Resume`, `Pause`, `Stop All`, `Delete`, `Video`, `Queues`, `Grabber`, `Settings`), an always-visible inline Search bar, airy `44px` download rows, clean text-only column headers, and an open actionable empty state (`+ Add Download URL` / `Video Downloader`).
 - **Universal Low-Power & Zero-GPU Support**: DirectX 12 (`wgpu`) integrated-GPU priority, automatic Microsoft WARP CPU fallback on old/no-GPU PCs, 1-click **CPU Software Rendering (0% GPU)** in Settings, and seamless auto-close upgrades.
@@ -180,17 +181,17 @@ let done = downloadcraft_engine::Downloader::new(reqwest::Client::new())
 
 | Platform | Download | How |
 |---|---|---|
-| **Windows 10/11** | `CXDownloader-Setup-1.1.0.exe` / `CXDownloader-1.1.0-windows-x64.zip` | Run the GUI setup wizard or extract and run `cx-downloader.exe`. |
-| **macOS 12+** | `CXDownloader-1.1.0-macos-Universal.zip` | Move *CX Downloader.app* to Applications (development build, not notarized — right-click → Open the first time). |
-| **Ubuntu / Debian / Mint** | `cx-downloader_1.1.0_amd64.deb` | `sudo apt install ./cx-downloader_1.1.0_amd64.deb` |
-| **Fedora** | `cx-downloader-1.1.0-1.x86_64.rpm` | `sudo dnf install ./cx-downloader-1.1.0-1.x86_64.rpm` |
-| **Other Linux** | `CXDownloader-1.1.0-x86_64.AppImage` | Make it executable and open it. |
+| **Windows 10/11** | `CXDownloader-Setup-1.2.0.exe` / `CXDownloader-1.2.0-windows-x64.zip` | Run the GUI setup wizard or extract and run `cx-downloader.exe`. |
+| **macOS 12+** | `CXDownloader-1.2.0-macos-Universal.zip` | Move *CX Downloader.app* to Applications (development build, not notarized — right-click → Open the first time). |
+| **Ubuntu / Debian / Mint** | `cx-downloader_1.2.0_amd64.deb` | `sudo apt install ./cx-downloader_1.2.0_amd64.deb` |
+| **Fedora** | `cx-downloader-1.2.0-1.x86_64.rpm` | `sudo dnf install ./cx-downloader-1.2.0-1.x86_64.rpm` |
+| **Other Linux** | `CXDownloader-1.2.0-x86_64.AppImage` | Make it executable and open it. |
 
 **Browser extension**
-1. **Chrome / Edge / Brave:** extract `CXDownloader-Extension-Chrome-Edge-1.1.0.zip`, open `chrome://extensions`, turn on
+1. **Chrome / Edge / Brave:** extract `CXDownloader-Extension-Chrome-Edge-1.2.0.zip`, open `chrome://extensions`, turn on
    *Developer mode*, choose **Load unpacked** and pick the `browser-extension` folder.
 2. **Firefox:** open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → pick
-   `CXDownloader-Firefox-1.1.0.xpi`.
+   `CXDownloader-Firefox-1.2.0.xpi`.
 3. In the app, open **Settings → Browser Integration** and press **Install** for your browser, so the
    extension can talk to the app. (Without it, the extension still downloads in the browser.)
 

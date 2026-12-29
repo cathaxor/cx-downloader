@@ -34,10 +34,13 @@ pub fn helper_dir() -> Option<PathBuf> {
 }
 
 /// A broken custom executable must not freeze Settings indefinitely.
+/// Cold-starting freshly downloaded PyInstaller executables (e.g. `yt-dlp.exe`)
+/// under Windows Defender Real-Time Protection can take 6–15s on slower PCs,
+/// so allow up to 20s before treating an executable as hung.
 pub fn version_output(command: Command) -> Option<std::process::Output> {
-    version_output_timeout(command, std::time::Duration::from_secs(5))
+    version_output_timeout(command, std::time::Duration::from_secs(20))
 }
-fn version_output_timeout(mut command: Command, timeout: std::time::Duration) -> Option<std::process::Output> {
+pub fn version_output_timeout(mut command: Command, timeout: std::time::Duration) -> Option<std::process::Output> {
     // A file avoids pipe deadlock and reader threads left behind by a tool's
     // descendants inheriting stdout. Keep only a bounded version prefix in RAM.
     static NEXT: std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);

@@ -48,6 +48,8 @@ pub enum Commands {
         #[arg(long)] install_ffmpeg: bool,
         /// Install the app's own JavaScript runtime (portable Deno) for yt-dlp
         #[arg(long)] install_runtime: bool,
+        /// Install or update all missing media helpers (yt-dlp, FFmpeg, JS runtime)
+        #[arg(long)] install_all: bool,
         /// Compare with the latest releases and update the app's own copies
         /// (what Settings → Plugins does when opened)
         #[arg(long)] update: bool,
@@ -185,13 +187,22 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
 
-        Commands::Helpers {install_ytdlp,install_ffmpeg,install_runtime,update} => {
-            if install_ytdlp {crate::engine::ytdlp_refresh_blocking()?;}
-            if install_ffmpeg {crate::helpers::install_ffmpeg()?;}
-            if install_runtime {crate::engine::deno_install_blocking()?;}
-            if update {
-                for line in [crate::engine::ytdlp_update_check_blocking(),crate::engine::ffmpeg_update_check_blocking()] {
-                    if !line.is_empty() {eprintln!("{line}");}
+        Commands::Helpers {install_ytdlp,install_ffmpeg,install_runtime,install_all,update} => {
+            if install_all {
+                let msgs = crate::engine::bootstrap_helpers_blocking(update, |msg| {
+                    eprintln!("{msg}");
+                });
+                for line in msgs {
+                    if !line.is_empty() { eprintln!("{line}"); }
+                }
+            } else {
+                if install_ytdlp {crate::engine::ytdlp_refresh_blocking()?;}
+                if install_ffmpeg {crate::engine::ffmpeg_refresh_blocking()?;}
+                if install_runtime {crate::engine::deno_install_blocking()?;}
+                if update {
+                    for line in [crate::engine::ytdlp_update_check_blocking(),crate::engine::ffmpeg_update_check_blocking()] {
+                        if !line.is_empty() {eprintln!("{line}");}
+                    }
                 }
             }
             let yt=crate::engine::ytdlp_info();let ff=crate::engine::ffmpeg_info();

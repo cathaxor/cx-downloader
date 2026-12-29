@@ -23,9 +23,12 @@ Categories=Network;FileTransfer;
 StartupNotify=true
 '''
 
-def install_tree(root,binary):
+def install_tree(root,binary,ytdlp=None):
     app=root/'usr/lib/cx-downloader';app.mkdir(parents=True)
     shutil.copy2(binary,app/'cx-downloader');(app/'cx-downloader').chmod(0o755)
+    if ytdlp and ytdlp.is_file():
+        hbin=app/'bin';hbin.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(ytdlp,hbin/'yt-dlp');(hbin/'yt-dlp').chmod(0o755)
     stage_extensions(REPO,app)
     bindir=root/'usr/bin';bindir.mkdir(parents=True)
     (bindir/'cx-downloader').symlink_to('../lib/cx-downloader/cx-downloader')
@@ -42,6 +45,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--binary',type=Path,required=True)
     p.add_argument('--runtime',type=Path,required=True)
+    p.add_argument('--ytdlp',type=Path,default=None)
     p.add_argument('--output',type=Path,default=Path('dist'))
     p.add_argument('--rpmbuild',default='rpmbuild')
     p.add_argument('--mksquashfs',default='mksquashfs')
@@ -52,7 +56,7 @@ def main():
     maximum=max(versions)
     if maximum>(2,28):raise SystemExit(f'Binary needs glibc {maximum}; build with cargo zigbuild --target x86_64-unknown-linux-gnu.2.28')
     with tempfile.TemporaryDirectory(prefix='cx-downloader-linux-') as temp:
-        temp=Path(temp);root=temp/'root';install_tree(root,binary)
+        temp=Path(temp);root=temp/'root';install_tree(root,binary,a.ytdlp)
         control=root/'DEBIAN';control.mkdir()
         (control/'control').write_text(f'''Package: cx-downloader
 Version: {VERSION}

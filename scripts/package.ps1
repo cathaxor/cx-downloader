@@ -23,6 +23,7 @@ $installerExe = Join-Path $repo "target\release\cx-installer.exe"
 Write-Host "Compiling release binary (cx-downloader)..." -ForegroundColor Yellow
 Remove-Item Env:CX_EMBED_EXE -ErrorAction SilentlyContinue
 Remove-Item Env:CX_EMBED_EXT -ErrorAction SilentlyContinue
+Remove-Item Env:CX_EMBED_YTDLP -ErrorAction SilentlyContinue
 cargo build --release --manifest-path (Join-Path $repo "Cargo.toml") --bin cx-downloader
 if ($LASTEXITCODE -ne 0) { throw "cx-downloader build failed" }
 
@@ -74,13 +75,27 @@ Copy-Item (Join-Path $repo "browser-extension\_locales") -Destination $stageFire
 # Firefox uses manifest-firefox.json renamed to manifest.json
 Copy-Item (Join-Path $repo "browser-extension\manifest-firefox.json") -Destination (Join-Path $stageFirefox "manifest.json") -Force
 
-# 6. Compile standalone GUI installer (cx-installer with embedded app + extension payloads)
-Write-Host "Compiling standalone GUI installer (cx-installer with embedded app & extension payloads)..." -ForegroundColor Yellow
+# 5b. Fetch official latest yt-dlp.exe to bundle directly inside Setup & Portable ZIP
+Write-Host "Fetching official latest yt-dlp.exe for offline-ready bundling..." -ForegroundColor Green
+$stagedHelpers = Join-Path $dist "staged-helpers"
+New-Item -ItemType Directory -Path $stagedHelpers -Force | Out-Null
+$ytdlpExe = Join-Path $stagedHelpers "yt-dlp.exe"
+& curl.exe -4 -fL --retry 3 --retry-delay 2 -o $ytdlpExe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ytdlpExe) -or (Get-Item $ytdlpExe).Length -lt 1000000) {
+    throw "Failed to fetch official yt-dlp.exe for release bundling"
+}
+$ytdlpVer = (& $ytdlpExe --version 2>&1 | Select-Object -First 1).ToString().Trim()
+Write-Host "Bundling yt-dlp.exe v$ytdlpVer ($((Get-Item $ytdlpExe).Length) bytes)" -ForegroundColor Yellow
+
+# 6. Compile standalone GUI installer (cx-installer with embedded app + extension + yt-dlp payloads)
+Write-Host "Compiling standalone GUI installer (cx-installer with embedded app, extension & yt-dlp payloads)..." -ForegroundColor Yellow
 $env:CX_EMBED_EXE = $exe
 $env:CX_EMBED_EXT = $chromeZip
+$env:CX_EMBED_YTDLP = $ytdlpExe
 cargo build --release --manifest-path (Join-Path $repo "Cargo.toml") --bin cx-installer
 Remove-Item Env:CX_EMBED_EXE -ErrorAction SilentlyContinue
 Remove-Item Env:CX_EMBED_EXT -ErrorAction SilentlyContinue
+Remove-Item Env:CX_EMBED_YTDLP -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw "cx-installer build failed" }
 
 # Copy Standalone GUI Installer to dist
@@ -99,6 +114,11 @@ Copy-Item $exe -Destination $stageDesktop -Force
 if (Test-Path $installerExe) {
     Copy-Item $installerExe -Destination (Join-Path $stageDesktop "cx-installer.exe") -Force
 }
+# Bundle yt-dlp.exe inside portable bin/ folder so portable ZIP works out of the box
+$stageBin = Join-Path $stageDesktop "bin"
+New-Item -ItemType Directory -Path $stageBin -Force | Out-Null
+Copy-Item $ytdlpExe -Destination (Join-Path $stageBin "yt-dlp.exe") -Force
+Remove-Item $stagedHelpers -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $repo "README.md") -Destination $stageDesktop -Force
 Copy-Item (Join-Path $repo "RELEASE-NOTES.md") -Destination $stageDesktop -Force
 Copy-Item (Join-Path $repo "LICENSE") -Destination $stageDesktop -Force

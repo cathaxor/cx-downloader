@@ -4622,7 +4622,8 @@ async fn download_inner(
     // the progressive file. Anything it cannot do falls through to the
     // built-in engine below, progressive fallback and all.
     if is_yt && youtube_ytdlp_first(&opts) {
-        match ensure_ytdlp(&client).await {
+        let sh_p = Arc::clone(&shared);
+        match ensure_ytdlp_with_progress(&client, move |msg| sh_p.set_phase(msg)).await {
             Ok(exe) => {
                 match download_with_ytdlp(&exe, &url, &dest, connections, &opts, &shared).await {
                     Ok(()) => return Ok(()),
@@ -4654,7 +4655,8 @@ async fn download_inner(
     // own (the progressive file), while here the captured asset is one leg of
     // an adaptive pair - there is no quality at which it contains sound.
     if let Some(page) = social {
-        match ensure_ytdlp(&client).await {
+        let sh_p = Arc::clone(&shared);
+        match ensure_ytdlp_with_progress(&client, move |msg| sh_p.set_phase(msg)).await {
             Ok(exe) => {
                 // The helper reports the merged size itself; the browser's
                 // measurement describes one leg of the pair, not the result.
@@ -5032,7 +5034,11 @@ fn tool_dirs() -> Vec<std::path::PathBuf> {
 /// Source preference comes from Settings → Plugins → ffmpeg: the app's own
 /// copy, PATH, or a file the user picked.
 pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
-    let managed = || ffmpeg_local_path().filter(|p| p.is_file());
+    let managed = || {
+        ffmpeg_local_path()
+            .filter(|p| crate::platform::executable_file(p))
+            .or_else(|| bundled_helper_path(&[FFMPEG_BIN]))
+    };
     // The chosen source first; when it is gone (a custom file moved or
     // deleted, PATH changed) any other working ffmpeg beats none at all,
     // which failed every merged 1080p+ download. yt-dlp falls back the same.
@@ -5219,7 +5225,8 @@ pub async fn ffmpeg_mux(
     audio: Option<&std::path::Path>,
     dest: &PathBuf,
 ) -> Result<()> {
-    let ff = ensure_ffmpeg(&reqwest::Client::new())
+    let client = helper_client().unwrap_or_else(|_| reqwest::Client::new());
+    let ff = ensure_ffmpeg(&client)
         .await
         .map_err(|e| anyhow!("cannot merge video + audio: {e:#}"))?;
     if let Some(parent) = dest.parent() {
@@ -5287,9 +5294,223 @@ fn ytdlp_on_path() -> Option<std::path::PathBuf> {
     None
 }
 
+/// Search for a helper executable bundled alongside the application binary
+/// (e.g. `<InstallDir>/bin/yt-dlp.exe`, portable USB `bin/`, or macOS `.app/Contents/Resources/bin/`).
+fn bundled_helper_path(names: &[&str]) -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let mut dirs = vec![dir.join("bin"), dir.to_path_buf()];
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = dir.parent() {
+        dirs.push(contents.join("Resources").join("bin"));
+    }
+    for d in dirs {
+        for n in names {
+            let cand = d.join(n);
+            if crate::platform::executable_file(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// If a helper is missing from `%LOCALAPPDATA%/cx_downloader/bin`, copy a bundled
+/// sibling from `<exe_dir>/bin` into the managed folder so it works offline AND
+/// can later be auto-updated in place even when `<exe_dir>` is read-only.
+fn seed_from_bundled(dst: &std::path::Path, names: &[&str]) -> Option<std::path::PathBuf> {
+    if crate::platform::executable_file(dst) {
+        return Some(dst.to_path_buf());
+    }
+    let bundled = bundled_helper_path(names)?;
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = dst.with_file_name(format!(
+        "{}.seed.{}.part",
+        dst.file_name().and_then(|s| s.to_str()).unwrap_or("tool"),
+        std::process::id()
+    ));
+    if std::fs::copy(&bundled, &tmp).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+        }
+        if rename_with_retry(&tmp, dst).is_ok() && crate::platform::executable_file(dst) {
+            return Some(dst.to_path_buf());
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Some(bundled)
+}
+
+/// Verify that downloaded bytes start with a valid executable header for this OS.
+fn executable_magic_ok(bytes: &[u8]) -> bool {
+    #[cfg(windows)]
+    {
+        bytes.starts_with(b"MZ")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        bytes.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
+            || bytes.starts_with(&[0xce, 0xfa, 0xed, 0xfe])
+            || bytes.starts_with(&[0xca, 0xfe, 0xba, 0xbe])
+            || bytes.starts_with(&[0xbe, 0xba, 0xfe, 0xca])
+            || bytes.starts_with(b"#!")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        bytes.starts_with(b"\x7fELF") || bytes.starts_with(b"#!")
+    }
+}
+
+/// Atomically move a freshly written executable into place, retrying briefly on
+/// Windows where Defender Real-Time Protection can hold a transient scan lock.
+fn rename_with_retry(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..6u64 {
+        match std::fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                #[cfg(windows)]
+                if dst.exists() {
+                    let old = dst.with_file_name(format!(
+                        "{}.dcold",
+                        dst.file_name().and_then(|s| s.to_str()).unwrap_or("bin")
+                    ));
+                    let _ = std::fs::remove_file(&old);
+                    if std::fs::rename(dst, &old).is_ok() {
+                        match std::fs::rename(src, dst) {
+                            Ok(()) => {
+                                let _ = std::fs::remove_file(&old);
+                                return Ok(());
+                            }
+                            Err(_) => {
+                                let _ = std::fs::rename(&old, dst);
+                            }
+                        }
+                    }
+                }
+                last_err = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(200 * (attempt + 1)));
+            }
+        }
+    }
+    Err(anyhow!(
+        "could not place {}: {}",
+        dst.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_else(|| "rename failed".into())
+    ))
+}
+
+/// IPv4-first HTTP client with a proper User-Agent for downloading media helpers.
+pub(crate) fn helper_client() -> Result<reqwest::Client> {
+    EngineOpts {
+        user_agent: format!("CXDownloader/{}", crate::model::APP_VERSION),
+        timeout_secs: 30,
+        ..EngineOpts::default()
+    }
+    .build_client()
+}
+
+fn format_helper_progress(action: &str, done: u64, total: Option<u64>) -> String {
+    match total.filter(|&t| t > 0) {
+        Some(t) => {
+            let pct = ((done as f64 / t as f64) * 100.0).clamp(0.0, 100.0) as u32;
+            format!(
+                "{action} {pct}% ({} / {})",
+                crate::model::format_bytes(done),
+                crate::model::format_bytes(t)
+            )
+        }
+        None if done > 0 => format!("{action} {}", crate::model::format_bytes(done)),
+        None => action.to_string(),
+    }
+}
+
+/// Stream-download a helper archive/binary with up to 3 automatic retries and
+/// throttled progress updates so the UI stays responsive and informative.
+async fn download_bytes_with_progress<F>(
+    client: &reqwest::Client,
+    url: &str,
+    label: &str,
+    action: &str,
+    min_bytes: usize,
+    on_progress: &F,
+) -> Result<Vec<u8>>
+where
+    F: Fn(String) + Send + Sync,
+{
+    let mut last_err = anyhow!("{label} fetch failed");
+    for attempt in 1..=3u32 {
+        if attempt > 1 {
+            on_progress(format!("Retrying {label} (attempt {attempt}/3)…"));
+            tokio::time::sleep(std::time::Duration::from_secs(attempt as u64)).await;
+        } else {
+            on_progress(format!("{action}…"));
+        }
+        let resp = match client.get(url).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = anyhow!("{label} fetch: {e:#}");
+                continue;
+            }
+        };
+        if !resp.status().is_success() {
+            last_err = anyhow!("{label} fetch: HTTP {}", resp.status());
+            continue;
+        }
+        let total = resp.content_length();
+        let mut buf = Vec::with_capacity(total.unwrap_or(0).min(128 * 1024 * 1024) as usize);
+        let mut resp = resp;
+        let mut last_emit = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or_else(std::time::Instant::now);
+        let mut stream_err = None;
+        while let Some(chunk_res) = resp.chunk().await.transpose() {
+            match chunk_res {
+                Ok(chunk) => {
+                    buf.extend_from_slice(&chunk);
+                    if last_emit.elapsed() >= std::time::Duration::from_millis(160) {
+                        last_emit = std::time::Instant::now();
+                        on_progress(format_helper_progress(action, buf.len() as u64, total));
+                    }
+                }
+                Err(e) => {
+                    stream_err = Some(anyhow!("{label} download interrupted: {e:#}"));
+                    break;
+                }
+            }
+        }
+        if let Some(e) = stream_err {
+            last_err = e;
+            continue;
+        }
+        if buf.len() < min_bytes {
+            last_err = anyhow!("{label} fetch: suspicious payload ({} bytes)", buf.len());
+            continue;
+        }
+        on_progress(format_helper_progress(action, buf.len() as u64, total));
+        return Ok(buf);
+    }
+    Err(last_err)
+}
+
+/// Whether automatic background install & update of media helpers is enabled.
+pub fn auto_manage_helpers_enabled() -> bool {
+    crate::model::ui_pref_bool("auto_manage_helpers", true)
+}
+
 /// Where a self-fetched yt-dlp lives.
 fn ytdlp_local_path() -> Option<std::path::PathBuf> {
     Some(crate::platform::helper_dir()?.join(YTDLP_BIN))
+}
+
+/// Existing managed yt-dlp, seeding from `<exe_dir>/bin/` if bundled.
+fn ytdlp_local_existing() -> Option<std::path::PathBuf> {
+    let dst = ytdlp_local_path()?;
+    seed_from_bundled(&dst, &[YTDLP_BIN])
 }
 
 /// How the user wants yt-dlp sourced: a copy they picked, whatever is on
@@ -5350,8 +5571,9 @@ fn ytdlp_custom_path() -> Option<std::path::PathBuf> {
 /// "The page needs to be reloaded" (verified live here: same URL and cookies,
 /// same release, works with `--js-runtimes node` and fails without it).
 pub(crate) fn js_runtime_path() -> Option<(&'static str, std::path::PathBuf)> {
-    // The app's own Deno (Settings → Plugins → Install) comes first.
-    if let Some(p) = deno_local_path().filter(|p| crate::platform::executable_file(p)) {
+    let deno_name = if cfg!(windows) { "deno.exe" } else { "deno" };
+    // The app's own Deno (or bundled sibling in `<exe_dir>/bin`) comes first.
+    if let Some(p) = deno_local_path().and_then(|dst| seed_from_bundled(&dst, &[deno_name])) {
         return Some(("deno", p));
     }
     for name in ["deno", "node"] {
@@ -5457,62 +5679,113 @@ fn zip_entry(zip: &[u8], name: &str) -> Result<Vec<u8>> {
     Err(anyhow!("zip: {name} not found"))
 }
 
+/// Async installer for portable Deno with streaming progress & concurrency guard.
+async fn deno_install_async_with_progress<F>(
+    client: &reqwest::Client,
+    on_progress: F,
+) -> Result<std::path::PathBuf>
+where
+    F: Fn(String) + Send + Sync,
+{
+    static DENO_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = DENO_FETCH.lock().await;
+    let url = deno_zip_url().ok_or_else(|| anyhow!("no Deno build for this system"))?;
+    let dst = deno_local_path().ok_or_else(|| anyhow!("no folder to keep Deno in"))?;
+    let zip = download_bytes_with_progress(
+        client,
+        &url,
+        "Deno",
+        "Installing JS Runtime (Deno)",
+        5_000_000,
+        &on_progress,
+    )
+    .await?;
+    on_progress("Unpacking & verifying JS Runtime (Deno)…".to_string());
+    let dst_clone = dst.clone();
+    tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf> {
+        let exe = zip_entry(&zip, if cfg!(windows) { "deno.exe" } else { "deno" })?;
+        if !executable_magic_ok(&exe) {
+            return Err(anyhow!("Deno download: not an executable"));
+        }
+        if let Some(dir) = dst_clone.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = dst_clone.with_file_name(format!(
+            "deno.{}.part{}",
+            std::process::id(),
+            if cfg!(windows) { ".exe" } else { "" }
+        ));
+        std::fs::write(&tmp, &exe)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        }
+        // Must answer like a supported Deno, or it is not kept.
+        let mut cmd = std::process::Command::new(&tmp);
+        cmd.arg("--version");
+        let ok = crate::platform::version_output(cmd)
+            .map(|o| runtime_version_supported("deno", &String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or(false);
+        if !ok {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(anyhow!("the downloaded Deno did not run"));
+        }
+        rename_with_retry(&tmp, &dst_clone)?;
+        Ok(dst_clone)
+    })
+    .await
+    .map_err(|e| anyhow!("Deno unpack failed: {e}"))?
+}
+
+/// Ensure a supported JS runtime (`deno >= 2.3` or `node >= 22`) is available,
+/// automatically downloading portable Deno if nothing is found on this PC.
+pub(crate) async fn ensure_js_runtime_with_progress<F>(
+    client: &reqwest::Client,
+    on_progress: F,
+) -> Option<(&'static str, std::path::PathBuf)>
+where
+    F: Fn(String) + Send + Sync,
+{
+    if let Some(rt) = js_runtime_path() {
+        return Some(rt);
+    }
+    #[cfg(test)]
+    {
+        let _ = (client, on_progress);
+        return None;
+    }
+    #[cfg(not(test))]
+    {
+        if !auto_manage_helpers_enabled() {
+            return None;
+        }
+        match deno_install_async_with_progress(client, on_progress).await {
+            Ok(p) => Some(("deno", p)),
+            Err(_) => None,
+        }
+    }
+}
+
 /// Install (or refresh) the app's own Deno, so yt-dlp can solve YouTube's
 /// player challenges without the user installing anything. Blocking: call it
 /// from a worker thread.
 pub fn deno_install_blocking() -> Result<std::path::PathBuf> {
-    let url = deno_zip_url().ok_or_else(|| anyhow!("no Deno build for this system"))?;
-    let dst = deno_local_path().ok_or_else(|| anyhow!("no folder to keep Deno in"))?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let zip = rt.block_on(async {
-        let client = EngineOpts::default().build_client()?;
-        let resp = client.get(&url).send().await.map_err(|e| anyhow!("Deno download: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Deno download: HTTP {}", resp.status()));
-        }
-        let bytes = resp.bytes().await.map_err(|e| anyhow!("Deno download: {e}"))?;
-        Ok::<_, anyhow::Error>(bytes)
-    })?;
-    if zip.len() < 5_000_000 {
-        return Err(anyhow!("Deno download: suspicious payload ({} bytes)", zip.len()));
-    }
-    let exe = zip_entry(&zip, if cfg!(windows) { "deno.exe" } else { "deno" })?;
-    let magic_ok = if cfg!(windows) { exe.starts_with(b"MZ") } else { exe.starts_with(b"\x7fELF") || exe.starts_with(&[0xcf, 0xfa]) };
-    if !magic_ok {
-        return Err(anyhow!("Deno download: not an executable"));
-    }
-    if let Some(dir) = dst.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = dst.with_extension("part");
-    std::fs::write(&tmp, &exe)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    }
-    std::fs::rename(&tmp, &dst)?;
-    // Must answer like a supported Deno, or it is not kept.
-    let mut cmd = std::process::Command::new(&dst);
-    cmd.arg("--version");
-    let ok = crate::platform::version_output(cmd)
-        .map(|o| runtime_version_supported("deno", &String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or(false);
-    if !ok {
-        let _ = std::fs::remove_file(&dst);
-        return Err(anyhow!("the downloaded Deno did not run"));
-    }
-    Ok(dst)
+    rt.block_on(async {
+        let client = helper_client()?;
+        deno_install_async_with_progress(&client, |_| {}).await
+    })
 }
 
-/// Whether a helper we fetched is old enough that YouTube has probably moved
-/// on (extractors break within weeks).
+/// Whether a helper we fetched is old enough to check for a newer YouTube
+/// extractor release (YouTube updates player challenges frequently).
 async fn ytdlp_stale(path: &std::path::Path) -> bool {
     let Ok(meta) = tokio::fs::metadata(path).await else {
         return true;
     };
     match meta.modified().ok().and_then(|t| t.elapsed().ok()) {
-        Some(age) => age.as_secs() > 30 * 24 * 3600,
+        Some(age) => age.as_secs() > 7 * 24 * 3600,
         None => false,
     }
 }
@@ -5610,19 +5883,46 @@ fn youtube_ytdlp_first(opts: &EngineOpts) -> bool {
 }
 
 /// Path to a usable yt-dlp: the user's if they have one, else the copy this
-/// app fetched (refreshed when it has gone stale, since YouTube moves on).
-/// `Err` means nothing is available and the caller should stay with the
-/// built-in engine.
+/// app bundled or fetched (refreshed when newer releases ship).
 pub(crate) async fn ensure_ytdlp(client: &reqwest::Client) -> Result<std::path::PathBuf> {
-    let source=YtdlpSource::from_settings();
-    let local=ytdlp_local_path().filter(|p|crate::platform::executable_file(p));
-    let (existing,managed)=select_ytdlp(source,ytdlp_on_path(),ytdlp_custom_path(),local);
-    if !managed { if let Some(path)=existing{return Ok(path);} }
-    let dst = ytdlp_local_path().ok_or_else(|| anyhow!("No writable application data folder for yt-dlp"))?;
-    if crate::platform::executable_file(&dst) && !ytdlp_stale(&dst).await {
-        return Ok(dst);
+    ensure_ytdlp_with_progress(client, |_| {}).await
+}
+
+/// Same as `ensure_ytdlp`, emitting live progress strings while downloading.
+pub(crate) async fn ensure_ytdlp_with_progress<F>(
+    client: &reqwest::Client,
+    on_progress: F,
+) -> Result<std::path::PathBuf>
+where
+    F: Fn(String) + Send + Sync,
+{
+    let source = YtdlpSource::from_settings();
+    let local = ytdlp_local_existing();
+    let (existing, managed) = select_ytdlp(source, ytdlp_on_path(), ytdlp_custom_path(), local);
+    if !managed {
+        if let Some(path) = existing {
+            return Ok(path);
+        }
     }
-    match fetch_ytdlp(client, &dst).await {
+    let dst = ytdlp_local_path()
+        .ok_or_else(|| anyhow!("No writable application data folder for yt-dlp"))?;
+    if crate::platform::executable_file(&dst) {
+        if !ytdlp_stale(&dst).await {
+            return Ok(dst);
+        }
+        // Only re-download if GitHub actually has a newer tag than our copy.
+        let dst_ver = dst.clone();
+        let have = tokio::task::spawn_blocking(move || ytdlp_version(&dst_ver))
+            .await
+            .ok()
+            .flatten();
+        if let (Some(h), Some(latest)) = (have, latest_release_tag(client, "yt-dlp/yt-dlp").await) {
+            if !version_older(&h, &latest) {
+                return Ok(dst);
+            }
+        }
+    }
+    match fetch_ytdlp_with_progress(client, &dst, &on_progress).await {
         Ok(()) => Ok(dst),
         // A failed refresh must not cost us a working older copy.
         Err(_) if crate::platform::executable_file(&dst) => Ok(dst),
@@ -5630,42 +5930,63 @@ pub(crate) async fn ensure_ytdlp(client: &reqwest::Client) -> Result<std::path::
     }
 }
 
-/// Download the helper over `dst` (fetch to a sidecar, then rename, so a
-/// half-written executable can never be launched).
-async fn fetch_ytdlp(client: &reqwest::Client, dst: &std::path::Path) -> Result<()> {
-    static FETCH:tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard=FETCH.lock().await;
+/// Download the helper over `dst` (fetch to a sidecar, verify PE/ELF/Mach-O
+/// header + `--version`, then atomically rename with retry).
+async fn fetch_ytdlp_with_progress<F>(
+    client: &reqwest::Client,
+    dst: &std::path::Path,
+    on_progress: &F,
+) -> Result<()>
+where
+    F: Fn(String) + Send + Sync,
+{
+    static FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = FETCH.lock().await;
     if let Some(dir) = dst.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    let resp = client
-        .get(YTDLP_URL)
-        .send()
-        .await
-        .map_err(|e| anyhow!("yt-dlp fetch: {e:#}"))?;
-    if !resp.status().is_success() {
-        return Err(anyhow!("yt-dlp fetch: HTTP {}", resp.status()));
+    let bytes = download_bytes_with_progress(
+        client,
+        YTDLP_URL,
+        "yt-dlp",
+        "Installing yt-dlp",
+        1_000_000,
+        on_progress,
+    )
+    .await?;
+    if !executable_magic_ok(&bytes) {
+        return Err(anyhow!("yt-dlp fetch: downloaded file is not a valid executable"));
     }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| anyhow!("yt-dlp fetch: {e:#}"))?;
-    if bytes.len() < 1_000_000 {
-        return Err(anyhow!(
-            "yt-dlp fetch: suspicious payload ({} bytes)",
-            bytes.len()
-        ));
-    }
-    let tmp = dst.with_file_name(format!("yt-dlp.{}.part{}",std::process::id(),if cfg!(windows){".exe"}else{""}));
+    on_progress("Verifying yt-dlp…".to_string());
+    let tmp = dst.with_file_name(format!(
+        "yt-dlp.{}.part{}",
+        std::process::id(),
+        if cfg!(windows) { ".exe" } else { "" }
+    ));
     tokio::fs::write(&tmp, &bytes).await?;
     #[cfg(unix)]
-    {use std::os::unix::fs::PermissionsExt;tokio::fs::set_permissions(&tmp,std::fs::Permissions::from_mode(0o700)).await?;}
-    if ytdlp_version(&tmp).is_none() {
-        let _=tokio::fs::remove_file(&tmp).await;
-        return Err(anyhow!("Downloaded yt-dlp did not pass its version check; previous copy retained"));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).await?;
     }
-    tokio::fs::rename(&tmp, dst).await?;
+    let tmp_check = tmp.clone();
+    let dst_owned = dst.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        if ytdlp_version(&tmp_check).is_none() {
+            let _ = std::fs::remove_file(&tmp_check);
+            return Err(anyhow!(
+                "Downloaded yt-dlp did not pass its version check; previous copy retained"
+            ));
+        }
+        rename_with_retry(&tmp_check, &dst_owned)
+    })
+    .await
+    .map_err(|e| anyhow!("yt-dlp verification failed: {e}"))??;
     Ok(())
+}
+
+async fn fetch_ytdlp(client: &reqwest::Client, dst: &std::path::Path) -> Result<()> {
+    fetch_ytdlp_with_progress(client, dst, &|_| {}).await
 }
 
 /// What Settings shows about the YouTube helper, and the copy it would run.
@@ -5753,17 +6074,16 @@ fn ytdlp_version(exe: &std::path::Path) -> Option<String> {
 pub fn ytdlp_info() -> YtdlpInfo {
     let source = YtdlpSource::from_settings();
     let on_path = ytdlp_on_path();
-    let local = ytdlp_local_path();
+    let local = ytdlp_local_existing();
     let custom = ytdlp_custom_path();
-    let managed_present = local.as_deref().map(crate::platform::executable_file).unwrap_or(false);
     // Same order `ensure_ytdlp` uses, so what Settings shows is what a
     // YouTube download would really run.
-    let (path, managed) = select_ytdlp(source,on_path.clone(),custom.clone(),local.clone().filter(|_|managed_present));
+    let (path, managed) = select_ytdlp(source, on_path.clone(), custom.clone(), local.clone());
     let meta = path.as_deref().and_then(|p| std::fs::metadata(p).ok());
     let stale = match (managed, local.as_deref()) {
         (true, Some(p)) => std::fs::metadata(p)
             .and_then(|m| m.modified())
-            .map(|t| t.elapsed().map(|e| e.as_secs() > 30 * 24 * 3600).unwrap_or(false))
+            .map(|t| t.elapsed().map(|e| e.as_secs() > 7 * 24 * 3600).unwrap_or(false))
             .unwrap_or(true),
         _ => false,
     };
@@ -5849,22 +6169,13 @@ fn ffmpeg_version(exe: &std::path::Path) -> Option<String> {
 
 /// Static builds the app fetches. They are single-file executables (gzip
 /// compressed), so no archive extraction and no DLLs next to them.
-const FFMPEG_GZ_URL: &str = if cfg!(windows) {
-    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-win32-x64.gz"
-} else if cfg!(target_os = "macos") {
-    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64.gz"
-} else {
-    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-linux-x64.gz"
-};
-const FFPROBE_GZ_URL: &str = if cfg!(windows) {
-    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffprobe-win32-x64.gz"
-} else if cfg!(target_os = "macos") {
-    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffprobe-darwin-arm64.gz"
-} else {
-    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffprobe-linux-x64.gz"
-};
+#[cfg(windows)]
+const FFMPEG_GZ_URL: &str = "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-win32-x64.gz";
+#[cfg(windows)]
+const FFPROBE_GZ_URL: &str = "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffprobe-win32-x64.gz";
 const FFMPEG_BIN: &str = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-const FFPROBE_BIN: &str = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+#[cfg(windows)]
+const FFPROBE_BIN: &str = "ffprobe.exe";
 
 /// How the user wants ffmpeg sourced — same three-way choice as yt-dlp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5941,32 +6252,49 @@ pub fn ffmpeg_bin_dir() -> Option<std::path::PathBuf> {
 /// nothing else is present. Called right before a merge, so a first 1080p
 /// download sets itself up instead of failing with "install ffmpeg".
 pub async fn ensure_ffmpeg(client: &reqwest::Client) -> Result<std::path::PathBuf> {
+    ensure_ffmpeg_with_progress(client, |_| {}).await
+}
+
+/// Same as `ensure_ffmpeg`, emitting live progress strings while installing.
+pub async fn ensure_ffmpeg_with_progress<F>(
+    client: &reqwest::Client,
+    on_progress: F,
+) -> Result<std::path::PathBuf>
+where
+    F: Fn(String) + Send + Sync,
+{
     if let Some(p) = ffmpeg_path() {
         return Ok(p);
     }
     match FfmpegSource::from_settings() {
         FfmpegSource::Custom => Err(anyhow!(
-            "the custom ffmpeg path in Settings no longer exists — pick it again under Settings → Download Engine"
+            "the custom ffmpeg path in Settings no longer exists — pick it again under Settings → Plugins"
         )),
         FfmpegSource::Path => Err(anyhow!(
-            "no ffmpeg on PATH — install it, or switch Settings → Download Engine to \u{201c}App's own copy\u{201d} and the app fetches one"
+            "no ffmpeg on PATH — install it, or switch Settings → Plugins to \u{201c}App's own copy\u{201d} and the app fetches one"
         )),
         FfmpegSource::Managed => {
             // Unit tests never reach the network: the managed fetch belongs to
             // the app, and a test box without ffmpeg must not download 60 MB.
             #[cfg(test)]
             {
-                let _ = client;
-                return Err(anyhow!(
-                    "managed ffmpeg is not fetched in tests"
-                ));
+                let _ = (client, on_progress);
+                return Err(anyhow!("managed ffmpeg is not fetched in tests"));
             }
             #[cfg(not(test))]
             {
                 #[cfg(unix)]
-                { let _ = client; crate::helpers::install_ffmpeg() }
+                {
+                    let _ = client;
+                    on_progress("Installing FFmpeg & ffprobe…".to_string());
+                    tokio::task::spawn_blocking(crate::helpers::install_ffmpeg)
+                        .await
+                        .map_err(|e| anyhow!("FFmpeg install task failed: {e}"))?
+                }
                 #[cfg(windows)]
-                { fetch_ffmpeg(client, false).await }
+                {
+                    fetch_ffmpeg_with_progress(client, false, &on_progress).await
+                }
             }
         }
     }
@@ -5974,17 +6302,30 @@ pub async fn ensure_ffmpeg(client: &reqwest::Client) -> Result<std::path::PathBu
 
 /// Fetch (or refresh) the app's own ffmpeg + ffprobe. ffprobe is best-effort:
 /// without it the file still plays, only the frame-size read-back is lost.
-async fn fetch_ffmpeg(client: &reqwest::Client, force: bool) -> Result<std::path::PathBuf> {
+#[cfg(windows)]
+async fn fetch_ffmpeg_with_progress<F>(
+    client: &reqwest::Client,
+    force: bool,
+    on_progress: &F,
+) -> Result<std::path::PathBuf>
+where
+    F: Fn(String) + Send + Sync,
+{
+    static FFMPEG_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = FFMPEG_FETCH.lock().await;
     let dst = ffmpeg_local_path().ok_or_else(|| anyhow!("no LOCALAPPDATA to keep ffmpeg in"))?;
-    fetch_gz_binary(client, FFMPEG_GZ_URL, &dst, "ffmpeg").await.map_err(|e| {
-        anyhow!("{e:#} — check the connection, or pick a copy in Settings → Download Engine")
-    })?;
+    if !force && crate::platform::executable_file(&dst) {
+        return Ok(dst);
+    }
+    fetch_gz_binary_with_progress(client, FFMPEG_GZ_URL, &dst, "FFmpeg", on_progress)
+        .await
+        .map_err(|e| anyhow!("{e:#} — check the connection, or pick a copy in Settings → Plugins"))?;
     if let Some(dir) = dst.parent() {
         let probe = dir.join(FFPROBE_BIN);
         // A refresh replaces the pair together; a lazy first fetch only needs
         // ffprobe when it is not already there.
         if force || !probe.is_file() {
-            let _ = fetch_gz_binary(client, FFPROBE_GZ_URL, &probe, "ffprobe").await;
+            let _ = fetch_gz_binary_with_progress(client, FFPROBE_GZ_URL, &probe, "ffprobe", on_progress).await;
         }
     }
     Ok(dst)
@@ -5993,59 +6334,56 @@ async fn fetch_ffmpeg(client: &reqwest::Client, force: bool) -> Result<std::path
 /// Download a gzip-compressed static executable and unpack it next to `dst`.
 /// The payload lands in a sidecar first and is only renamed into place after
 /// the decompressed file is verified, so a half-written binary is never run.
-async fn fetch_gz_binary(
+#[cfg(windows)]
+async fn fetch_gz_binary_with_progress<F>(
     client: &reqwest::Client,
     url: &str,
     dst: &std::path::Path,
     label: &str,
-) -> Result<()> {
+    on_progress: &F,
+) -> Result<()>
+where
+    F: Fn(String) + Send + Sync,
+{
     if let Some(dir) = dst.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| anyhow!("{label} fetch: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(anyhow!("{label} fetch: HTTP {}", resp.status()));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| anyhow!("{label} fetch: {e}"))?;
-    // Compressed builds are tens of MB; anything tiny is an error page.
-    if bytes.len() < 5_000_000 {
-        return Err(anyhow!(
-            "{label} fetch: suspicious payload ({} bytes)",
-            bytes.len()
-        ));
-    }
+    let bytes = download_bytes_with_progress(
+        client,
+        url,
+        label,
+        &format!("Installing {label}"),
+        5_000_000,
+        on_progress,
+    )
+    .await?;
+    on_progress(format!("Unpacking {label}…"));
     let dst = dst.to_path_buf();
     let label_owned = label.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
         use std::io::{Read, Write};
-        let tmp = dst.with_extension("part");
+        let tmp = dst.with_file_name(format!(
+            "{}.{}.part{}",
+            label_owned.to_ascii_lowercase(),
+            std::process::id(),
+            if cfg!(windows) { ".exe" } else { "" }
+        ));
         let mut dec = flate2::read::GzDecoder::new(&bytes[..]);
         let mut out = std::fs::File::create(&tmp)?;
         std::io::copy(&mut dec, &mut out)?;
         out.flush()?;
         drop(out);
-        let mut head = [0u8; 2];
+        let mut head = [0u8; 4];
         let mut f = std::fs::File::open(&tmp)?;
         let n = f.read(&mut head)?;
-        let ok_magic = if cfg!(windows) {
-            n == 2 && &head == b"MZ"
-        } else {
-            n == 2 && &head == b"\x7fE"
-        };
+        let ok_magic = n >= 2 && executable_magic_ok(&head[..n]);
         if !ok_magic || std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) < 10_000_000 {
             let _ = std::fs::remove_file(&tmp);
             return Err(anyhow!(
                 "{label_owned} unpack: payload is not a static executable"
             ));
         }
-        std::fs::rename(&tmp, &dst)?;
+        rename_with_retry(&tmp, &dst)?;
         Ok(())
     })
     .await
@@ -6057,16 +6395,18 @@ async fn fetch_gz_binary(
 /// Blocking: call it from a worker thread.
 pub fn ffmpeg_refresh_blocking() -> Result<std::path::PathBuf> {
     #[cfg(unix)]
-    { return crate::helpers::install_ffmpeg(); }
+    {
+        return crate::helpers::install_ffmpeg();
+    }
     #[cfg(windows)]
     {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(async {
-        let client = EngineOpts::default().build_client()?;
-        fetch_ffmpeg(&client, true).await
-    })
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(async {
+            let client = helper_client()?;
+            fetch_ffmpeg_with_progress(&client, true, &|_| {}).await
+        })
     }
 }
 
@@ -6116,19 +6456,37 @@ async fn latest_release_tag(client: &reqwest::Client, repo: &str) -> Option<Stri
     v.get("tag_name").and_then(|t| t.as_str()).map(str::to_string)
 }
 
-/// Settings → Plugins on open: compare yt-dlp with its latest release and
-/// replace the app's own copy when it is older. A copy the user chose (PATH
-/// or custom) is theirs: it is reported, never overwritten. Returns the line
-/// the card shows ("" when nothing could be checked).
+/// Settings → Plugins on open: install missing app-managed yt-dlp automatically
+/// (when auto-manage is on) or compare with the latest release and update in place.
+/// A copy the user chose (PATH or custom) is reported, never overwritten.
 pub fn ytdlp_update_check_blocking() -> String {
     let info = ytdlp_info();
-    let Some(have) = info.version.clone() else { return String::new() };
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(_) => return String::new(),
     };
+    let Some(have) = info.version.clone() else {
+        if YtdlpSource::from_settings() == YtdlpSource::Managed && auto_manage_helpers_enabled() {
+            let Some(dst) = ytdlp_local_path() else { return String::new() };
+            return rt.block_on(async {
+                let Ok(client) = helper_client() else { return String::new() };
+                match fetch_ytdlp(&client, &dst).await {
+                    Ok(()) => {
+                        let ver = ytdlp_version(&dst).unwrap_or_default();
+                        if ver.is_empty() {
+                            "Installed yt-dlp automatically.".to_string()
+                        } else {
+                            format!("Installed yt-dlp {ver} automatically.")
+                        }
+                    }
+                    Err(e) => format!("Auto-install of yt-dlp failed: {e:#}"),
+                }
+            });
+        }
+        return String::new();
+    };
     rt.block_on(async {
-        let Ok(client) = EngineOpts::default().build_client() else { return String::new() };
+        let Ok(client) = helper_client() else { return String::new() };
         let Some(latest) = latest_release_tag(&client, "yt-dlp/yt-dlp").await else {
             return "Could not check for a newer yt-dlp (offline?).".to_string();
         };
@@ -6137,7 +6495,7 @@ pub fn ytdlp_update_check_blocking() -> String {
         }
         if !info.managed {
             return format!(
-                "yt-dlp {latest} is available; this copy is {have}. Pick \"App-managed\" to have it kept up to date, or update your own copy."
+                "yt-dlp {latest} is available; this copy is {have}. Pick \"App's own copy\" to have it kept up to date, or update your own copy."
             );
         }
         let Some(dst) = ytdlp_local_path() else { return String::new() };
@@ -6148,12 +6506,26 @@ pub fn ytdlp_update_check_blocking() -> String {
     })
 }
 
-/// Same for the app's own ffmpeg. Only a managed copy is compared: its
-/// releases come from the static-build project the app fetches from, which
-/// says nothing about a build the user installed (Gyan, BtbN, a package
-/// manager), so those are left alone.
+/// Same for the app's own ffmpeg: auto-installs if managed & missing (when
+/// auto-manage is on), and updates managed builds in place when newer builds ship.
 pub fn ffmpeg_update_check_blocking() -> String {
     let info = ffmpeg_info();
+    if info.path.is_none() {
+        if FfmpegSource::from_settings() == FfmpegSource::Managed && auto_manage_helpers_enabled() {
+            return match ffmpeg_refresh_blocking() {
+                Ok(p) => {
+                    let ver = ffmpeg_version(&p).unwrap_or_default();
+                    if ver.is_empty() {
+                        "Installed FFmpeg & ffprobe automatically.".to_string()
+                    } else {
+                        format!("Installed FFmpeg {ver} automatically.")
+                    }
+                }
+                Err(e) => format!("Auto-install of FFmpeg failed: {e:#}"),
+            };
+        }
+        return String::new();
+    }
     if !info.managed {
         return String::new();
     }
@@ -6163,7 +6535,7 @@ pub fn ffmpeg_update_check_blocking() -> String {
         Err(_) => return String::new(),
     };
     let latest = rt.block_on(async {
-        let client = EngineOpts::default().build_client().ok()?;
+        let client = helper_client().ok()?;
         latest_release_tag(&client, "eugeneware/ffmpeg-static").await
     });
     let Some(latest) = latest else {
@@ -6180,18 +6552,229 @@ pub fn ffmpeg_update_check_blocking() -> String {
 
 /// Replace the app's own copy of yt-dlp now — the Settings "Re-download"
 /// button. Works whether or not a copy is on PATH, and whether or not the
-/// existing one looks stale; the fetched file is parsed-checked by size only
-/// (yt-dlp ships as one executable).
+/// existing one looks stale.
 pub fn ytdlp_refresh_blocking() -> Result<std::path::PathBuf> {
     let dst = ytdlp_local_path().ok_or_else(|| anyhow!("No writable application data folder for yt-dlp"))?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let client = EngineOpts::default().build_client()?;
+        let client = helper_client()?;
         fetch_ytdlp(&client, &dst).await?;
         Ok(dst)
     })
+}
+
+fn helper_check_stamp_path() -> Option<std::path::PathBuf> {
+    Some(crate::platform::helper_dir()?.join(".helper_check_ts"))
+}
+
+/// True when more than `interval_secs` have passed since the last routine
+/// background update check (prevents unnecessary network traffic on rapid restarts).
+fn helper_update_check_due(stamp_path: &std::path::Path, now_secs: u64, interval_secs: u64) -> bool {
+    let Ok(raw) = std::fs::read_to_string(stamp_path) else {
+        return true;
+    };
+    let Ok(prev) = raw.trim().parse::<u64>() else {
+        return true;
+    };
+    now_secs.saturating_sub(prev) >= interval_secs
+}
+
+fn touch_helper_check_stamp(stamp_path: &std::path::Path, now_secs: u64) {
+    if let Some(dir) = stamp_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(stamp_path, now_secs.to_string());
+}
+
+/// Unified Master Download Manager bootstrapper & silent background auto-updater.
+///
+/// 1. Seeds any bundled helpers (`<exe_dir>/bin/`) into the user's managed folder.
+/// 2. Automatically installs any missing managed package (`yt-dlp`, `ffmpeg`+`ffprobe`,
+///    and portable `deno` JS runtime when neither Deno >= 2.3 nor Node >= 22 is present).
+/// 3. Once every 24h (or immediately when `force_update` is true), silently checks
+///    rate-limit-free GitHub release redirects and updates managed helpers in place.
+///
+/// Emits concise live status lines via `on_progress` and returns a summary of actions.
+pub async fn bootstrap_helpers_async<F>(force_update: bool, on_progress: F) -> Vec<String>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    let mut summary = Vec::new();
+    if !force_update && !auto_manage_helpers_enabled() {
+        return summary;
+    }
+    #[cfg(test)]
+    {
+        let _ = on_progress;
+        return summary;
+    }
+    #[cfg(not(test))]
+    {
+        let on_progress = std::sync::Arc::new(on_progress);
+        let Ok(client) = helper_client() else {
+            return summary;
+        };
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let stamp_path = helper_check_stamp_path();
+        let check_updates_due = force_update
+            || stamp_path
+                .as_deref()
+                .map(|p| helper_update_check_due(p, now_secs, 24 * 3600))
+                .unwrap_or(true);
+        let mut did_online_check = false;
+
+        // 1. yt-dlp (auto-seed from bundled, auto-install if missing, auto-update if newer)
+        if YtdlpSource::from_settings() == YtdlpSource::Managed {
+            let local = ytdlp_local_existing();
+            let Some(dst) = ytdlp_local_path() else {
+                return summary;
+            };
+            if local.is_none() || !crate::platform::executable_file(&dst) {
+                let cb = std::sync::Arc::clone(&on_progress);
+                match fetch_ytdlp_with_progress(&client, &dst, &move |m| cb(m)).await {
+                    Ok(()) => {
+                        let dst_c = dst.clone();
+                        let ver = tokio::task::spawn_blocking(move || ytdlp_version(&dst_c))
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| "latest".into());
+                        summary.push(format!("Installed yt-dlp {ver}"));
+                        did_online_check = true;
+                    }
+                    Err(e) => summary.push(format!("yt-dlp setup deferred: {e:#}")),
+                }
+            } else if check_updates_due {
+                on_progress("Checking yt-dlp updates…".to_string());
+                let dst_c = dst.clone();
+                let have = tokio::task::spawn_blocking(move || ytdlp_version(&dst_c))
+                    .await
+                    .ok()
+                    .flatten();
+                if let (Some(h), Some(latest)) = (have, latest_release_tag(&client, "yt-dlp/yt-dlp").await) {
+                    did_online_check = true;
+                    if version_older(&h, &latest) {
+                        let cb = std::sync::Arc::clone(&on_progress);
+                        match fetch_ytdlp_with_progress(&client, &dst, &move |m| cb(m)).await {
+                            Ok(()) => summary.push(format!("Updated yt-dlp {h} → {latest}")),
+                            Err(e) => summary.push(format!("yt-dlp update deferred: {e:#}")),
+                        }
+                    } else if force_update {
+                        summary.push(format!("yt-dlp {h} is up to date"));
+                    }
+                }
+            }
+        }
+
+        // 2. FFmpeg + ffprobe (auto-install if missing, auto-update managed Windows build if newer)
+        if ffmpeg_path().is_none() {
+            if FfmpegSource::from_settings() == FfmpegSource::Managed {
+                let cb = std::sync::Arc::clone(&on_progress);
+                match ensure_ffmpeg_with_progress(&client, move |m| cb(m)).await {
+                    Ok(p) => {
+                        let ver = tokio::task::spawn_blocking(move || ffmpeg_version(&p))
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| "ready".into());
+                        summary.push(format!("Installed FFmpeg {ver}"));
+                        did_online_check = true;
+                    }
+                    Err(e) => summary.push(format!("FFmpeg setup deferred: {e:#}")),
+                }
+            }
+        } else if check_updates_due {
+            #[cfg(windows)]
+            {
+                let ff_info = tokio::task::spawn_blocking(ffmpeg_info).await.ok();
+                if let Some(info) = ff_info {
+                    if info.managed {
+                        if let Some(have) = info.version {
+                            on_progress("Checking FFmpeg updates…".to_string());
+                            if let Some(latest) = latest_release_tag(&client, "eugeneware/ffmpeg-static").await {
+                                did_online_check = true;
+                                if version_older(&have, &latest) {
+                                    let cb = std::sync::Arc::clone(&on_progress);
+                                    match fetch_ffmpeg_with_progress(&client, true, &move |m| cb(m)).await {
+                                        Ok(_) => summary.push(format!(
+                                            "Updated FFmpeg {have} → {}",
+                                            latest.trim_start_matches('b')
+                                        )),
+                                        Err(e) => summary.push(format!("FFmpeg update deferred: {e:#}")),
+                                    }
+                                } else if force_update {
+                                    summary.push(format!("FFmpeg {have} is up to date"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. JavaScript Runtime (Deno) — only auto-installed when neither Deno >= 2.3 nor Node >= 22 exists
+        let has_rt = tokio::task::spawn_blocking(js_runtime_path)
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+        if !has_rt {
+            let cb = std::sync::Arc::clone(&on_progress);
+            match deno_install_async_with_progress(&client, move |m| cb(m)).await {
+                Ok(_) => {
+                    summary.push("Installed JS Runtime (Deno)".to_string());
+                    did_online_check = true;
+                }
+                Err(e) => summary.push(format!("JS Runtime setup deferred: {e:#}")),
+            }
+        } else if force_update {
+            if let Some(deno_path) = deno_local_path().filter(|p| crate::platform::executable_file(p)) {
+                let dp = deno_path.clone();
+                let have = tokio::task::spawn_blocking(move || {
+                    let mut c = std::process::Command::new(&dp);
+                    c.arg("--version");
+                    crate::platform::version_output(c)
+                        .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string())
+                })
+                .await
+                .ok()
+                .flatten();
+                if let (Some(h), Some(latest)) = (have, latest_release_tag(&client, "denoland/deno").await) {
+                    did_online_check = true;
+                    if version_older(&h, &latest) {
+                        let cb = std::sync::Arc::clone(&on_progress);
+                        match deno_install_async_with_progress(&client, move |m| cb(m)).await {
+                            Ok(_) => summary.push(format!("Updated Deno → {latest}")),
+                            Err(e) => summary.push(format!("Deno update deferred: {e:#}")),
+                        }
+                    }
+                }
+            }
+        }
+
+        if did_online_check {
+            if let Some(p) = stamp_path {
+                touch_helper_check_stamp(&p, now_secs);
+            }
+        }
+        summary
+    }
+}
+
+/// Blocking wrapper around `bootstrap_helpers_async` for CLI & Settings worker threads.
+pub fn bootstrap_helpers_blocking<F>(force_update: bool, on_progress: F) -> Vec<String>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return Vec::new();
+    };
+    rt.block_on(bootstrap_helpers_async(force_update, on_progress))
 }
 
 /// Write the row's captured browser cookies as a Netscape cookie jar (what
@@ -6690,8 +7273,9 @@ async fn download_with_ytdlp(
     let mut merge_ffmpeg = ffmpeg_path();
     if merge_ffmpeg.is_none() {
         if let Ok(c) = opts.build_client() {
-            shared.set_phase("Fetching ffmpeg");
-            match ensure_ffmpeg(&c).await {
+            shared.set_phase("Installing FFmpeg…");
+            let sh_ff = Arc::clone(shared);
+            match ensure_ffmpeg_with_progress(&c, move |m| sh_ff.set_phase(m)).await {
                 Ok(p) => merge_ffmpeg = Some(p),
                 Err(e) => shared.set_note(format!(
                     "ffmpeg is unavailable ({e:#}) — downloading the best single-file quality instead"
@@ -6761,9 +7345,22 @@ async fn download_with_ytdlp(
     }
     // Without a JS runtime yt-dlp cannot solve YouTube's player challenges:
     // extraction fails on many videos and it reports only "The page needs to
-    // be reloaded" (reproduced live against this very URL).
-    if let Some((name,path)) = js_runtime_path() {
-        cmd.arg("--js-runtimes").arg(format!("{name}:{}",path.display()));
+    // be reloaded" (reproduced live against this very URL). Auto-install
+    // portable Deno when neither Deno >= 2.3 nor Node >= 22 is present.
+    let js_rt = if let Some(rt) = js_runtime_path() {
+        Some(rt)
+    } else if is_youtube_page(url) {
+        if let Ok(c) = opts.build_client() {
+            let sh_rt = Arc::clone(shared);
+            ensure_js_runtime_with_progress(&c, move |m| sh_rt.set_phase(m)).await
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some((name, path)) = js_rt {
+        cmd.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
     if let Some(jar) = &jar {
         cmd.arg("--cookies").arg(&jar.0);
@@ -11205,6 +11802,34 @@ mod platform_helper_tests {
         assert_eq!(select_ytdlp(YtdlpSource::Custom,system.clone(),None,local.clone()),(local.clone(),true));
         assert_eq!(select_ytdlp(YtdlpSource::Path,system.clone(),None,local.clone()),(system,false));
         assert_eq!(select_ytdlp(YtdlpSource::Path,None,None,local.clone()),(local,true));
+    }
+    #[test]
+    fn executable_magic_and_update_stamp_behave_safely() {
+        #[cfg(windows)]
+        {
+            assert!(executable_magic_ok(b"MZ\x90\x00"));
+            assert!(!executable_magic_ok(b"<html>404</html>"));
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            assert!(executable_magic_ok(b"\x7fELF\x02"));
+            assert!(executable_magic_ok(b"#!/usr/bin/env python3"));
+            assert!(!executable_magic_ok(b"<html>404</html>"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(executable_magic_ok(&[0xcf, 0xfa, 0xed, 0xfe]));
+            assert!(executable_magic_ok(&[0xca, 0xfe, 0xba, 0xbe]));
+            assert!(!executable_magic_ok(b"<html>404</html>"));
+        }
+        let stamp = std::env::temp_dir().join(format!("cx-helper-stamp-test-{}", std::process::id()));
+        let _ = std::fs::remove_file(&stamp);
+        assert!(helper_update_check_due(&stamp, 1_000_000, 86_400));
+        touch_helper_check_stamp(&stamp, 1_000_000);
+        assert!(!helper_update_check_due(&stamp, 1_010_000, 86_400));
+        assert!(helper_update_check_due(&stamp, 1_086_400, 86_400));
+        let _ = std::fs::remove_file(&stamp);
+        assert!(format_helper_progress("Installing yt-dlp", 10 * 1024 * 1024, Some(20 * 1024 * 1024)).contains("50%"));
     }
 }
 

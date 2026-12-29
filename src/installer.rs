@@ -87,9 +87,11 @@ struct InstallerApp {
     create_start_menu: bool,
     register_browsers: bool,
     start_with_windows: bool,
+    install_media_engine: bool,
     launch_after_install: bool,
     progress: f32,
     status_text: String,
+    install_progress: Arc<std::sync::Mutex<(f32, String)>>,
     error_message: String,
     install_started: bool,
     install_done: Arc<AtomicBool>,
@@ -116,9 +118,11 @@ impl Default for InstallerApp {
             create_start_menu: true,
             register_browsers: true,
             start_with_windows: false,
+            install_media_engine: true,
             launch_after_install: true,
             progress: 0.0,
             status_text: "Ready to install".to_string(),
+            install_progress: Arc::new(std::sync::Mutex::new((0.0, "Ready to install".to_string()))),
             error_message: String::new(),
             install_started: false,
             install_done: Arc::new(AtomicBool::new(false)),
@@ -317,9 +321,11 @@ impl InstallerApp {
         ui.add_space(4.0);
         ui.checkbox(&mut self.register_browsers, "Integrate with Chrome, Edge, Brave, Opera, and Firefox");
         ui.add_space(4.0);
+        ui.checkbox(&mut self.install_media_engine, "Install Media Engine (yt-dlp bundled + FFmpeg & JS Runtime)");
+        ui.add_space(4.0);
         ui.checkbox(&mut self.start_with_windows, "Launch CX Downloader when Windows boots");
 
-        ui.add_space(26.0);
+        ui.add_space(20.0);
         ui.horizontal(|ui| {
             if secondary_btn(ui, "<  Back", 96.0).clicked() {
                 self.step = Step::Welcome;
@@ -347,16 +353,29 @@ impl InstallerApp {
 
         if !self.install_started {
             self.install_started = true;
+            if let Ok(mut lock) = self.install_progress.lock() {
+                *lock = (0.04, "Preparing installation…".to_string());
+            }
             let dest = PathBuf::from(&self.dest_dir);
             let desktop = self.create_desktop_shortcut;
             let start_menu = self.create_start_menu;
             let browsers = self.register_browsers;
             let autostart = self.start_with_windows;
+            let media_engine = self.install_media_engine;
+            let progress_state = self.install_progress.clone();
             let done_flag = self.install_done.clone();
             let err_flag = self.install_error.clone();
 
             std::thread::spawn(move || {
-                let res = perform_installation(&dest, desktop, start_menu, browsers, autostart);
+                let res = perform_installation(
+                    &dest,
+                    desktop,
+                    start_menu,
+                    browsers,
+                    autostart,
+                    media_engine,
+                    &progress_state,
+                );
                 if let Err(e) = res {
                     eprintln!("Install error: {e}");
                     if let Ok(mut lock) = err_flag.lock() {
@@ -367,8 +386,9 @@ impl InstallerApp {
             });
         }
 
-        if self.progress < 0.95 {
-            self.progress += 0.06;
+        if let Ok(lock) = self.install_progress.lock() {
+            self.progress = lock.0.clamp(0.0, 1.0);
+            self.status_text = lock.1.clone();
         }
         if !self.install_done.load(Ordering::SeqCst) {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
@@ -590,6 +610,307 @@ impl InstallerApp {
 
 const EMBEDDED_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_app.bin"));
 const EMBEDDED_EXT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_ext.bin"));
+const EMBEDDED_YTDLP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_ytdlp.bin"));
+
+fn set_install_progress(state: &Arc<std::sync::Mutex<(f32, String)>>, prog: f32, msg: impl Into<String>) {
+    if let Ok(mut lock) = state.lock() {
+        *lock = (prog.clamp(0.0, 1.0), msg.into());
+    }
+}
+
+fn format_mb(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+fn tool_on_path(names: &[&str]) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        for n in names {
+            let cand = dir.join(n);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+fn runtime_ver_ok(name: &str, version: &str) -> bool {
+    let word = version
+        .split_whitespace()
+        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit() || c == 'v'))
+        .unwrap_or("");
+    let parts: Vec<u32> = word
+        .trim_start_matches('v')
+        .split('.')
+        .map(|s| s.parse().unwrap_or(0))
+        .collect();
+    let major = parts.first().copied().unwrap_or(0);
+    let minor = parts.get(1).copied().unwrap_or(0);
+    match name {
+        "node" => major >= 22,
+        "deno" => major > 2 || (major == 2 && minor >= 3),
+        _ => false,
+    }
+}
+
+fn has_supported_js_runtime(bin_dir: &Path) -> bool {
+    if bin_dir.join("deno.exe").is_file() {
+        return true;
+    }
+    for (name, exe) in [("deno", "deno.exe"), ("node", "node.exe")] {
+        if let Some(p) = tool_on_path(&[exe]) {
+            let mut cmd = std::process::Command::new(&p);
+            cmd.arg("--version");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            if let Ok(out) = cmd.output() {
+                if out.status.success()
+                    && runtime_ver_ok(name, &String::from_utf8_lossy(&out.stdout))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn installer_http_client() -> anyhow::Result<reqwest::Client> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("CXDownloader-Setup/{}", env!("CARGO_PKG_VERSION")))
+        .local_address(std::net::IpAddr::from([0, 0, 0, 0]))
+        .http1_only()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .build()?;
+    Ok(client)
+}
+
+async fn installer_download_bytes(
+    client: &reqwest::Client,
+    url: &str,
+    label: &str,
+    base_prog: f32,
+    span_prog: f32,
+    progress: &Arc<std::sync::Mutex<(f32, String)>>,
+) -> anyhow::Result<Vec<u8>> {
+    set_install_progress(progress, base_prog, format!("Downloading {label}…"));
+    let mut resp = client.get(url).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("{label}: HTTP {}", resp.status());
+    }
+    let total = resp.content_length();
+    let mut buf = Vec::with_capacity(total.unwrap_or(0).min(80 * 1024 * 1024) as usize);
+    let mut last_emit = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap_or_else(std::time::Instant::now);
+    while let Some(chunk) = resp.chunk().await? {
+        buf.extend_from_slice(&chunk);
+        if last_emit.elapsed() >= std::time::Duration::from_millis(160) {
+            last_emit = std::time::Instant::now();
+            if let Some(t) = total.filter(|&x| x > 0) {
+                let frac = (buf.len() as f32 / t as f32).clamp(0.0, 1.0);
+                let pct = (frac * 100.0) as u32;
+                set_install_progress(
+                    progress,
+                    base_prog + span_prog * frac,
+                    format!(
+                        "Downloading {label}… {pct}% ({} / {})",
+                        format_mb(buf.len() as u64),
+                        format_mb(t)
+                    ),
+                );
+            } else {
+                set_install_progress(
+                    progress,
+                    base_prog + span_prog * 0.5,
+                    format!("Downloading {label}… {}", format_mb(buf.len() as u64)),
+                );
+            }
+        }
+    }
+    Ok(buf)
+}
+
+fn unpack_gz_exe(gz: &[u8], dst: &Path) -> anyhow::Result<()> {
+    use std::io::Write;
+    let tmp = dst.with_file_name(format!(
+        "{}.{}.part.exe",
+        dst.file_stem().and_then(|s| s.to_str()).unwrap_or("bin"),
+        std::process::id()
+    ));
+    let mut dec = flate2::read::GzDecoder::new(gz);
+    let mut out = std::fs::File::create(&tmp)?;
+    std::io::copy(&mut dec, &mut out)?;
+    out.flush()?;
+    drop(out);
+    let meta = std::fs::metadata(&tmp)?;
+    let mut head = [0u8; 2];
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open(&tmp)?;
+        f.read_exact(&mut head)?;
+    }
+    if &head != b"MZ" || meta.len() < 10_000_000 {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::bail!("unpacked payload is not a valid Windows executable");
+    }
+    safe_replace_file(dst, Some(&tmp), &[])?;
+    let _ = std::fs::remove_file(&tmp);
+    Ok(())
+}
+
+fn install_media_helpers(
+    target: &Path,
+    curr_dir: &Path,
+    install_online: bool,
+    progress: &Arc<std::sync::Mutex<(f32, String)>>,
+) {
+    let managed_bin = dirs::data_local_dir()
+        .map(|d| d.join("cx_downloader").join("bin"))
+        .unwrap_or_else(|| target.join("bin"));
+    let portable_bin = target.join("bin");
+    let _ = std::fs::create_dir_all(&managed_bin);
+    let _ = std::fs::create_dir_all(&portable_bin);
+
+    // 1. yt-dlp.exe — bundled directly inside Setup.exe (instant & 100% offline-ready)
+    let managed_ytdlp = managed_bin.join("yt-dlp.exe");
+    let portable_ytdlp = portable_bin.join("yt-dlp.exe");
+    let sibling_ytdlp = [
+        curr_dir.join("bin").join("yt-dlp.exe"),
+        curr_dir.join("yt-dlp.exe"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file());
+
+    if !EMBEDDED_YTDLP.is_empty() {
+        set_install_progress(progress, 0.42, "Installing bundled yt-dlp media extractor…");
+        let _ = safe_replace_file(&portable_ytdlp, None, EMBEDDED_YTDLP);
+        let _ = safe_replace_file(&managed_ytdlp, None, EMBEDDED_YTDLP);
+    } else if let Some(src) = sibling_ytdlp {
+        set_install_progress(progress, 0.42, "Installing bundled yt-dlp media extractor…");
+        let _ = safe_replace_file(&portable_ytdlp, Some(&src), &[]);
+        let _ = safe_replace_file(&managed_ytdlp, Some(&src), &[]);
+    }
+
+    if !install_online {
+        set_install_progress(progress, 0.96, "Finalizing installation…");
+        return;
+    }
+
+    // 2. Online optional auto-setup (only downloads what is not already on the PC;
+    // offline-safe: never fails the installation if there is no internet).
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return;
+    };
+    let Ok(client) = installer_http_client() else {
+        return;
+    };
+
+    rt.block_on(async {
+        // Fallback yt-dlp download only if installer was built without embedded payload
+        if !managed_ytdlp.is_file() {
+            if let Ok(bytes) = installer_download_bytes(
+                &client,
+                "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+                "yt-dlp",
+                0.42,
+                0.14,
+                progress,
+            )
+            .await
+            {
+                if bytes.len() > 1_000_000 && bytes.starts_with(b"MZ") {
+                    let _ = safe_replace_file(&managed_ytdlp, None, &bytes);
+                    let _ = safe_replace_file(&portable_ytdlp, None, &bytes);
+                }
+            }
+        }
+
+        // FFmpeg + ffprobe (skipped instantly if user already has FFmpeg on PATH or managed)
+        let managed_ff = managed_bin.join("ffmpeg.exe");
+        let has_ffmpeg = managed_ff.is_file() || tool_on_path(&["ffmpeg.exe"]).is_some();
+        if !has_ffmpeg {
+            if let Ok(gz) = installer_download_bytes(
+                &client,
+                "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-win32-x64.gz",
+                "FFmpeg",
+                0.56,
+                0.14,
+                progress,
+            )
+            .await
+            {
+                if gz.len() > 5_000_000 {
+                    set_install_progress(progress, 0.71, "Unpacking FFmpeg…");
+                    let _ = unpack_gz_exe(&gz, &managed_ff);
+                }
+            }
+            let managed_probe = managed_bin.join("ffprobe.exe");
+            if !managed_probe.is_file() {
+                if let Ok(gz) = installer_download_bytes(
+                    &client,
+                    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffprobe-win32-x64.gz",
+                    "ffprobe",
+                    0.72,
+                    0.08,
+                    progress,
+                )
+                .await
+                {
+                    if gz.len() > 5_000_000 {
+                        set_install_progress(progress, 0.80, "Unpacking ffprobe…");
+                        let _ = unpack_gz_exe(&gz, &managed_probe);
+                    }
+                }
+            }
+        } else {
+            set_install_progress(progress, 0.78, "FFmpeg detected — ready");
+        }
+
+        // JavaScript Runtime (Deno) — skipped instantly if Node >= 22 or Deno >= 2.3 already exists
+        if !has_supported_js_runtime(&managed_bin) {
+            if let Ok(zip_bytes) = installer_download_bytes(
+                &client,
+                "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
+                "JS Runtime (Deno)",
+                0.81,
+                0.14,
+                progress,
+            )
+            .await
+            {
+                if zip_bytes.len() > 5_000_000 {
+                    set_install_progress(progress, 0.96, "Unpacking JS Runtime (Deno)…");
+                    if let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(&zip_bytes)) {
+                        for i in 0..archive.len() {
+                            if let Ok(mut f) = archive.by_index(i) {
+                                if f.name().ends_with("deno.exe") {
+                                    let mut exe_bytes = Vec::new();
+                                    if std::io::Read::read_to_end(&mut f, &mut exe_bytes).is_ok()
+                                        && exe_bytes.starts_with(b"MZ")
+                                    {
+                                        let _ = safe_replace_file(
+                                            &managed_bin.join("deno.exe"),
+                                            None,
+                                            &exe_bytes,
+                                        );
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            set_install_progress(progress, 0.96, "JavaScript runtime detected — ready");
+        }
+    });
+}
 
 fn unpack_zip(bytes: &[u8], target: &Path) -> anyhow::Result<()> {
     let reader = std::io::Cursor::new(bytes);
@@ -694,14 +1015,17 @@ fn safe_replace_file(dest: &Path, src: Option<&Path>, embedded: &[u8]) -> anyhow
     Ok(())
 }
 
-/// Executes all disk copying, registry entries, and shortcuts.
+/// Executes all disk copying, registry entries, media engine setup, and shortcuts.
 fn perform_installation(
     target: &Path,
     desktop_shortcut: bool,
     start_menu_shortcut: bool,
     register_browsers: bool,
     autostart: bool,
+    install_media_engine: bool,
+    progress: &Arc<std::sync::Mutex<(f32, String)>>,
 ) -> anyhow::Result<()> {
+    set_install_progress(progress, 0.06, "Preparing installation folder…");
     std::fs::create_dir_all(target)?;
 
     // Locate source files from current installer directory or dist
@@ -712,9 +1036,11 @@ fn perform_installation(
     // Auto-close any running CX Downloader instance before replacing binaries.
     #[cfg(windows)]
     if installed_exe.exists() {
+        set_install_progress(progress, 0.10, "Closing running CX Downloader instances…");
         close_running_app_instances();
     }
 
+    set_install_progress(progress, 0.16, "Installing CX Downloader application…");
     if let Some(src_exe) = find_source_exe(curr_dir) {
         if src_exe != installed_exe {
             safe_replace_file(&installed_exe, Some(&src_exe), &[])?;
@@ -726,6 +1052,8 @@ fn perform_installation(
             "Could not find cx-downloader.exe alongside the installer or inside the setup package."
         );
     }
+
+    set_install_progress(progress, 0.24, "Installing browser extensions…");
 
     // Copy extensions folder if present (adjacent, sibling, ancestor, embedded, or synthesized)
     let dest_chrome_ext = target.join("browser-extension");
@@ -833,6 +1161,7 @@ fn perform_installation(
     // 7. Direct Windows Graphics to use Integrated Power-Saving GPU (no discrete NVIDIA power draw)
     #[cfg(windows)]
     {
+        set_install_progress(progress, 0.36, "Configuring shortcuts & graphics preferences…");
         let _ = winreg::native::set_hkcu_string(
             r"Software\Microsoft\DirectX\UserGpuPreferences",
             &installed_exe.to_string_lossy(),
@@ -840,6 +1169,10 @@ fn perform_installation(
         );
     }
 
+    // 8. Media Engine (bundled yt-dlp + automatic FFmpeg & JS Runtime setup)
+    install_media_helpers(target, curr_dir, install_media_engine, progress);
+
+    set_install_progress(progress, 1.0, "Installation complete!");
     Ok(())
 }
 
@@ -1012,7 +1345,7 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
                 let _ = std::fs::remove_file(&p);
             }
         }
-        for d in ["browser-extension", "browser-extension-firefox"] {
+        for d in ["browser-extension", "browser-extension-firefox", "bin"] {
             let p = target_dir.join(d);
             if p.is_dir() {
                 let _ = std::fs::remove_dir_all(&p);
@@ -1199,9 +1532,9 @@ fn main() -> eframe::Result<()> {
     };
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([580.0, 420.0])
-        .with_min_inner_size([580.0, 420.0])
-        .with_max_inner_size([580.0, 420.0])
+        .with_inner_size([580.0, 450.0])
+        .with_min_inner_size([580.0, 450.0])
+        .with_max_inner_size([580.0, 450.0])
         .with_resizable(false)
         .with_title(title);
 
@@ -1266,5 +1599,14 @@ mod tests {
         assert!(!is_safe_cmd_path(r"C:\foo & calc.exe"));
         assert!(!is_safe_cmd_path(r"C:\foo%PATH%\bar"));
         assert!(!is_safe_cmd_path(r#"C:\foo"bar"#));
+    }
+
+    #[test]
+    fn test_installer_runtime_version_checks_and_progress_helpers() {
+        assert!(runtime_ver_ok("node", "v22.1.0"));
+        assert!(!runtime_ver_ok("node", "v20.11.0"));
+        assert!(runtime_ver_ok("deno", "deno 2.3.1 (stable)"));
+        assert!(!runtime_ver_ok("deno", "deno 2.2.0"));
+        assert_eq!(format_mb(10 * 1024 * 1024), "10.0 MB");
     }
 }

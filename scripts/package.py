@@ -7,6 +7,7 @@ p.add_argument('--binary', type=pathlib.Path)
 p.add_argument('--platform', choices=['windows','linux','macos'])
 p.add_argument('--arch', default=platform.machine())
 p.add_argument('--signer', type=pathlib.Path, help='Optional rcodesign binary for cross-built Mac bundles')
+p.add_argument('--ytdlp', type=pathlib.Path, help='Optional yt-dlp binary to bundle in bin/')
 p.add_argument('--output', type=pathlib.Path, default=pathlib.Path('dist'))
 a=p.parse_args()
 repo=pathlib.Path(__file__).resolve().parents[1]
@@ -34,6 +35,15 @@ with tempfile.TemporaryDirectory() as temp:
     if osname=='macos':
         resources=contents/'Resources';resources.mkdir(parents=True,exist_ok=True)
         stage_extensions(repo,resources)
+        if a.ytdlp and a.ytdlp.is_file():
+            bindir=resources/'bin';bindir.mkdir(parents=True,exist_ok=True)
+            yt_dst=bindir/'yt-dlp'
+            shutil.copy2(a.ytdlp,yt_dst);yt_dst.chmod(0o755)
+    elif a.ytdlp and a.ytdlp.is_file():
+        bindir=root/'bin';bindir.mkdir(parents=True,exist_ok=True)
+        yt_dst=bindir/('yt-dlp.exe' if osname=='windows' else 'yt-dlp')
+        shutil.copy2(a.ytdlp,yt_dst)
+        if osname!='windows': yt_dst.chmod(0o755)
     shutil.copy2(repo/'RELEASE-NOTES.md',root/'README.md')
     shutil.copy2(repo/'LICENSE',root/'LICENSE')
     for license_file in (repo/'assets/fonts').glob('OFL-*.txt'):

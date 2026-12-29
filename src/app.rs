@@ -2472,6 +2472,8 @@ pub struct CraftApp {
     show_video_dialog: bool,
     video_url: String,
     video_analyzing: bool,
+    video_status: String,
+    video_status_rx: Option<std::sync::mpsc::Receiver<String>>,
     video_metadata: Option<crate::video::VideoMetadata>,
     video_error: Option<String>,
     video_selected_format: usize,
@@ -2483,6 +2485,12 @@ pub struct CraftApp {
     video_cookies_browser: String,
     video_download_subs: bool,
     video_allow_playlist: bool,
+    // ---- Background Media Engine Auto-Setup & Auto-Updater ----
+    helper_bootstrap_started: bool,
+    helper_busy: bool,
+    helper_status_text: String,
+    helper_status_until: Option<Instant>,
+    helper_rx: Option<std::sync::mpsc::Receiver<(bool, String, Vec<String>)>>,
     // ---- P3: folder rules + rename templates ----
     folder_rules: Vec<crate::model::FolderRule>,
     rename_template: String,
@@ -2707,6 +2715,8 @@ impl CraftApp {
             show_video_dialog: false,
             video_url: String::new(),
             video_analyzing: false,
+            video_status: String::new(),
+            video_status_rx: None,
             video_metadata: None,
             video_error: None,
             video_selected_format: 0,
@@ -2718,6 +2728,11 @@ impl CraftApp {
             video_cookies_browser: String::new(),
             video_download_subs: false,
             video_allow_playlist: false,
+            helper_bootstrap_started: false,
+            helper_busy: false,
+            helper_status_text: String::new(),
+            helper_status_until: None,
+            helper_rx: None,
             folder_rules: crate::model::default_folder_rules(),
             rename_template: "{name}".to_string(),
             speed_windows: vec![crate::model::SpeedWindow {
@@ -3913,8 +3928,8 @@ impl CraftApp {
         }
     }
 
-    /// Convert a finished file with ffmpeg in the background; the result
-    /// lands next to the original.
+    /// Convert a finished file with ffmpeg in the background; automatically
+    /// fetches FFmpeg on demand if not yet installed.
     fn convert(&mut self, id: u64, kind: u8) {
         let Some(d) = self.downloads.iter().find(|d| d.id == id) else { return };
         let src = d.dest_path();
@@ -3922,10 +3937,6 @@ impl CraftApp {
             self.push_log("Convert: the file is not on disk (finish the download first).");
             return;
         }
-        let Some(ffmpeg) = crate::engine::ffmpeg_path() else {
-            self.push_log("Convert needs ffmpeg - get it in Settings -> Plugins.");
-            return;
-        };
         let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let (suffix, args): (&str, &[&str]) = match kind {
             0 => (".mp3", &["-vn", "-c:a", "libmp3lame", "-q:a", "2"]),
@@ -3939,24 +3950,48 @@ impl CraftApp {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let tx = self.conv_tx.clone();
         let name = d.filename.clone();
-        self.push_log(format!("Converting {name}…"));
-        std::thread::spawn(move || {
-            let mut cmd = std::process::Command::new(ffmpeg);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000);
-            }
-            cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&src).args(&args).arg(&out);
-            let line = match cmd.output() {
-                Ok(o) if o.status.success() => format!("Converted: {}", out.display()),
-                Ok(o) => {
-                    let _ = std::fs::remove_file(&out);
-                    let err = String::from_utf8_lossy(&o.stderr);
-                    format!("Convert {name} failed: {}", err.lines().last().unwrap_or("ffmpeg error"))
+        if crate::engine::ffmpeg_path().is_some() {
+            self.push_log(format!("Converting {name}…"));
+        } else {
+            self.push_log(format!("Installing FFmpeg to convert {name}…"));
+        }
+        self.rt.spawn(async move {
+            let ffmpeg = match crate::engine::ffmpeg_path() {
+                Some(p) => p,
+                None => {
+                    let client = crate::engine::helper_client().unwrap_or_else(|_| reqwest::Client::new());
+                    match crate::engine::ensure_ffmpeg(&client).await {
+                        Ok(p) => p,
+                        Err(e) => {
+                            let _ = tx.send(format!("Convert {name} failed: {e:#}"));
+                            return;
+                        }
+                    }
                 }
-                Err(e) => format!("Convert {name} failed: {e}"),
             };
+            let line = tokio::task::spawn_blocking(move || {
+                let mut cmd = std::process::Command::new(ffmpeg);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                    .arg(&src)
+                    .args(&args)
+                    .arg(&out);
+                match cmd.output() {
+                    Ok(o) if o.status.success() => format!("Converted: {}", out.display()),
+                    Ok(o) => {
+                        let _ = std::fs::remove_file(&out);
+                        let err = String::from_utf8_lossy(&o.stderr);
+                        format!("Convert {name} failed: {}", err.lines().last().unwrap_or("ffmpeg error"))
+                    }
+                    Err(e) => format!("Convert {name} failed: {e}"),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| format!("Convert task failed: {e}"));
             let _ = tx.send(line);
         });
     }
@@ -4244,6 +4279,63 @@ impl CraftApp {
         self.start_video_analyze();
     }
 
+    /// Silently seed, auto-install missing media packages (yt-dlp, FFmpeg, Deno),
+    /// and check for daily updates in the background — just like a master download manager.
+    fn start_helper_bootstrap(&mut self, force_update: bool) {
+        if self.helper_busy || (!force_update && !crate::engine::auto_manage_helpers_enabled()) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.helper_rx = Some(rx);
+        self.helper_busy = true;
+        self.helper_status_until = None;
+        let tx_prog = tx.clone();
+        self.rt.spawn(async move {
+            let summary = crate::engine::bootstrap_helpers_async(force_update, move |msg| {
+                let _ = tx_prog.send((false, msg, Vec::new()));
+            })
+            .await;
+            let _ = tx.send((true, String::new(), summary));
+        });
+    }
+
+    fn poll_helper_bootstrap(&mut self) {
+        let mut finished: Option<Vec<String>> = None;
+        if let Some(rx) = self.helper_rx.as_ref() {
+            while let Ok((done, msg, summary)) = rx.try_recv() {
+                if done {
+                    finished = Some(summary);
+                } else if !msg.is_empty() {
+                    self.helper_status_text = msg;
+                }
+            }
+        }
+        if let Some(summary) = finished {
+            self.helper_rx = None;
+            self.helper_busy = false;
+            let mut installed_any = false;
+            for line in &summary {
+                if line.starts_with("Installed ") || line.starts_with("Updated ") {
+                    installed_any = true;
+                }
+                self.push_log(format!("Media engine: {line}"));
+            }
+            if installed_any {
+                self.helper_status_text = "✓ Media engine ready".to_string();
+                self.helper_status_until = Some(Instant::now() + std::time::Duration::from_secs(6));
+            } else {
+                self.helper_status_text.clear();
+                self.helper_status_until = None;
+            }
+        }
+        if let Some(until) = self.helper_status_until {
+            if Instant::now() >= until {
+                self.helper_status_text.clear();
+                self.helper_status_until = None;
+            }
+        }
+    }
+
     pub fn start_video_analyze(&mut self) {
         let url = self.video_url.trim().to_string();
         if url.is_empty() {
@@ -4251,6 +4343,7 @@ impl CraftApp {
             return;
         }
         self.video_analyzing = true;
+        self.video_status = "Preparing media engine…".to_string();
         self.video_error = None;
         self.video_metadata = None;
         self.video_thumbnail_tex = None;
@@ -4262,7 +4355,9 @@ impl CraftApp {
         };
 
         let (tx, rx) = std::sync::mpsc::channel();
+        let (st_tx, st_rx) = std::sync::mpsc::channel();
         self.video_rx = Some(rx);
+        self.video_status_rx = Some(st_rx);
 
         let u = url.clone();
         let vopts = crate::video::VideoAnalyzeOpts {
@@ -4270,9 +4365,11 @@ impl CraftApp {
             allow_playlist: self.video_allow_playlist,
         };
         self.rt.spawn(async move {
-            let res = crate::video::analyze_video_with_opts(&u, &opts, &vopts)
-                .await
-                .map_err(|e| format!("{e:#}"));
+            let res = crate::video::analyze_video_with_progress(&u, &opts, &vopts, move |msg| {
+                let _ = st_tx.send(msg);
+            })
+            .await
+            .map_err(|e| format!("{e:#}"));
             let _ = tx.send(res);
         });
     }
@@ -4395,6 +4492,13 @@ impl CraftApp {
             }
         }
 
+        if let Some(rx) = self.video_status_rx.as_ref() {
+            while let Ok(msg) = rx.try_recv() {
+                if !msg.is_empty() {
+                    self.video_status = msg;
+                }
+            }
+        }
         let mut got_meta = None;
         if let Some(rx) = self.video_rx.as_ref() {
             while let Ok(res) = rx.try_recv() {
@@ -4403,6 +4507,8 @@ impl CraftApp {
         }
         if let Some(res) = got_meta {
             self.video_analyzing = false;
+            self.video_status_rx = None;
+            self.video_status.clear();
             match res {
                 Ok(meta) => {
                     let default_ext = if meta.formats.first().map(|f| f.is_audio_only).unwrap_or(false) {
@@ -4519,8 +4625,13 @@ impl CraftApp {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.spinner();
+                        let status_line = if self.video_status.is_empty() {
+                            "Analyzing stream with yt-dlp… please wait"
+                        } else {
+                            self.video_status.as_str()
+                        };
                         ui.label(
-                            egui::RichText::new("Analyzing stream with yt-dlp… please wait")
+                            egui::RichText::new(status_line)
                                 .size(12.0)
                                 .color(pl().txt),
                         );
@@ -7212,6 +7323,7 @@ impl eframe::App for CraftApp {
 
         self.poll_tasks();
         self.poll_verify_jobs();
+        self.poll_helper_bootstrap();
         self.poll_remote();
         self.poll_rss();
         self.write_progress_snapshot();
@@ -7219,6 +7331,11 @@ impl eframe::App for CraftApp {
         if self.last_inbox_check.elapsed().as_secs() >= 2 {
             self.last_inbox_check = Instant::now();
             crate::model::touch_heartbeat();
+            // Background auto-setup & daily update for media helpers (yt-dlp, FFmpeg, Deno).
+            if !self.helper_bootstrap_started {
+                self.helper_bootstrap_started = true;
+                self.start_helper_bootstrap(false);
+            }
             // Notes the browser extension sent (e.g. a site changed layout).
             for note in crate::native_host::take_extension_notes() {
                 self.push_log(format!("Browser extension: {note}"));
@@ -7269,10 +7386,10 @@ impl eframe::App for CraftApp {
         // at once anyway.
         let tick_ms = if crate::tray::is_parked() {
             if self.tasks.is_empty() { 3000 } else { 1000 }
-        } else if self.tasks.is_empty() {
-            2000
-        } else {
+        } else if !self.tasks.is_empty() || self.helper_busy {
             250
+        } else {
+            2000
         };
         ctx.request_repaint_after(std::time::Duration::from_millis(tick_ms));
 
@@ -7755,6 +7872,15 @@ impl eframe::App for CraftApp {
                                 ("○ Queue: idle", pl().dim)
                             };
                             ui.label(egui::RichText::new(q_txt).size(11.0).color(q_col));
+                            if !self.helper_status_text.is_empty() {
+                                ui.add_space(10.0);
+                                let (h_txt, h_col) = if self.helper_busy {
+                                    (format!("⟳ {}", self.helper_status_text), pl().secondary)
+                                } else {
+                                    (self.helper_status_text.clone(), pl().success)
+                                };
+                                ui.label(egui::RichText::new(h_txt).size(11.0).color(h_col));
+                            }
                         });
                     });
                 });

@@ -1,4 +1,17 @@
-# CX Downloader 1.1.0 — Modern Fluent / Linear Redesign
+# CX Downloader 1.2.0 — Bundled Media Engine & Automatic Package Auto-Updater
+
+## What's new in 1.2.0
+
+**Zero-Config Master Download Manager Media Engine (`yt-dlp`, `FFmpeg`, `ffprobe`, `Deno` JS Runtime)**
+- **Bundled `yt-dlp` Included Out-of-the-Box**: `CXDownloader-Setup-1.2.0.exe` now embeds the latest official `yt-dlp.exe` directly inside the installer, and Windows Portable ZIP, macOS Universal `.app`, and Linux DEB/RPM/AppImage packages ship `yt-dlp` pre-bundled in `bin/` so 1000+ video & subtitle sites work immediately — even offline.
+- **Automatic Setup Wizard Media Engine Installer**: During installation, `CXDownloader-Setup-1.2.0.exe` extracts bundled `yt-dlp.exe` and automatically checks for & installs missing `FFmpeg` + `ffprobe` and portable `Deno` JS Runtime (skipping anything already installed on your PC) with a real streaming MB/percentage progress bar — offline-safe so installation never fails without internet.
+- **Automatic Background Bootstrap & Daily Auto-Updater**: On launch, CX Downloader silently verifies your media packages, auto-installs any missing managed helper (`yt-dlp`, `FFmpeg`, `Deno`) with live progress in the bottom status bar (`⟳ Installing yt-dlp 48%`), and checks rate-limit-free GitHub release redirects every 24 hours to hot-swap newer `yt-dlp` / `FFmpeg` releases automatically in place.
+- **Fixed Cold-Start & Defender Verification Failures**: Increased executable `--version` timeout from 5s → 20s (preventing PyInstaller `yt-dlp.exe` cold starts under Windows Defender from being falsely killed and deleted), added PE/ELF/Mach-O magic-byte verification, Defender-lock retry on atomic renames, automatic retries on interrupted helper downloads, auto-install of `FFmpeg` on Convert actions, live progress in the Video Downloader modal, and a new **Media Engine Auto-Setup** card with 1-click **Install / Update All Packages** in `Settings → Plugins`.
+- **CLI Fix**: `cx-downloader helpers --install-ffmpeg` now works natively on Windows, macOS, and Linux, plus new `cx-downloader helpers --install-all`.
+
+---
+
+## Included from 1.1.0 — Modern Fluent / Linear Redesign
 
 ## What's new in 1.1.0
 

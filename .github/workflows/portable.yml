@@ -58,7 +58,12 @@ jobs:
       - run: cargo test --bin cx-downloader && cargo test -p downloadcraft-engine
       - run: cargo build --release --bin cx-downloader --target aarch64-apple-darwin --target x86_64-apple-darwin
       - run: lipo -create target/aarch64-apple-darwin/release/cx-downloader target/x86_64-apple-darwin/release/cx-downloader -output /tmp/cx-downloader
-      - run: python scripts/package.py --platform macos --arch Universal --binary /tmp/cx-downloader
+      - name: Fetch official universal yt-dlp for macOS bundle
+        run: |
+          curl -fL --retry 3 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos -o /tmp/yt-dlp
+          chmod +x /tmp/yt-dlp
+          /tmp/yt-dlp --version
+      - run: python scripts/package.py --platform macos --arch Universal --binary /tmp/cx-downloader --ytdlp /tmp/yt-dlp
       - uses: actions/upload-artifact@v4
         with:
           name: CXDownloader-macOS
@@ -83,7 +88,10 @@ jobs:
       - name: Package DEB, RPM and AppImage
         run: |
           curl -fL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o /tmp/runtime-x86_64
-          python scripts/package_linux.py --binary target/x86_64-unknown-linux-gnu/release/cx-downloader --runtime /tmp/runtime-x86_64
+          curl -fL --retry 3 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o /tmp/yt-dlp
+          chmod +x /tmp/yt-dlp
+          /tmp/yt-dlp --version
+          python scripts/package_linux.py --binary target/x86_64-unknown-linux-gnu/release/cx-downloader --runtime /tmp/runtime-x86_64 --ytdlp /tmp/yt-dlp
           for image in dist/CXDownloader-*-x86_64.AppImage; do "$image" --appimage-extract-and-run --version; done
       - uses: actions/upload-artifact@v4
         with:

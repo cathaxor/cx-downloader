@@ -19,6 +19,7 @@ fn main() {
     println!("cargo:rerun-if-changed=VERSION");
     println!("cargo:rerun-if-env-changed=CX_EMBED_EXE");
     println!("cargo:rerun-if-env-changed=CX_EMBED_EXT");
+    println!("cargo:rerun-if-env-changed=CX_EMBED_YTDLP");
 
     if let Err(e) = stage_installer_payload() {
         println!("cargo:warning=installer payload not embedded: {e}");
@@ -86,6 +87,23 @@ fn stage_installer_payload() -> Result<(), String> {
         _ => {
             if !dest_ext.is_file() || dest_ext.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
                 std::fs::write(&dest_ext, b"").map_err(|e| format!("write empty ext payload: {e}"))?;
+            }
+        }
+    }
+
+    let dest_ytdlp = scratch_dir()?.join("embedded_ytdlp.bin");
+    match std::env::var("CX_EMBED_YTDLP") {
+        Ok(src) if !src.trim().is_empty() => {
+            let src_path = PathBuf::from(src.trim());
+            if !src_path.is_file() {
+                return Err(format!("CX_EMBED_YTDLP does not exist: {}", src_path.display()));
+            }
+            println!("cargo:rerun-if-changed={}", src_path.display());
+            std::fs::copy(&src_path, &dest_ytdlp).map_err(|e| format!("copy ytdlp payload: {e}"))?;
+        }
+        _ => {
+            if !dest_ytdlp.is_file() || dest_ytdlp.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
+                std::fs::write(&dest_ytdlp, b"").map_err(|e| format!("write empty ytdlp payload: {e}"))?;
             }
         }
     }
