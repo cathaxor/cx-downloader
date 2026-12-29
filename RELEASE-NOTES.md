@@ -1,0 +1,84 @@
+# CX Downloader 1.0.0 — Final Pro Release: GUI Installer, 30+ Video Sites, Debrid & Remote Control
+
+## What's new in 1.0.0 Pro
+
+**Standalone Graphical Setup Wizard (`CXDownloader-Setup-1.0.0.exe`)**
+- **Modern Windows GUI Installer**: Built with Rust/egui matching the dark monochrome aesthetic.
+- **Custom Destination Picker**: Choose your own install path or use the default standard Program directory.
+- **Full System Integration**: Automatically creates Desktop & Start Menu shortcuts, registers browser native messaging hosts, registers Windows Run autostart, and configures Windows Add/Remove Programs uninstall entries.
+- **1-Click Launch**: Installs in seconds and launches CX Downloader immediately upon completion.
+
+**Universal Media & Video Extractor (30+ Platforms)**
+- **Expanded Global Support**: Extracts 4K/1080p video, audio, and streams from YouTube, Instagram Reels/Stories, TikTok, Twitter/X, Twitch, SoundCloud, Bandcamp, Reddit, Rumble, Bilibili, Dailymotion, Vimeo, Facebook, Pinterest, Threads, Bluesky, VK, and direct HLS/DASH streams.
+- **Playlist Mode, Browser Cookies & Subtitles**: Batch-queue entire playlists (`--flat-playlist`), pass signed-in browser cookies (`Chrome`/`Edge`/`Firefox`/`Brave`), toggle automatic subtitle downloads, and choose **MP3 (320k)**, **M4A (AAC)**, or **FLAC (Lossless)** audio.
+- **Decoded Media Thumbnail Card**: High-res preview with duration badge, channel info, and video title.
+
+**Debrid Filehost Unrestrictor (`debrid.rs` + Settings → Pro Tools)**
+- **Real-Debrid, AllDebrid, and Premiumize Support**: Auto-unrestricts premium filehosters (Rapidgator, 1fichier, Turbobit, Mega, etc.) directly into segmented high-speed downloads.
+- **DPAPI-Encrypted Credentials & Live Account Check**: Protects your API key locally and verifies account/premium status in real time.
+
+**PIN-Protected Local Wi-Fi Remote Web Dashboard (`remote.rs` + Settings → Pro Tools)**
+- **Control Downloads from Any Phone/Tablet**: Embedded async Tokio HTTP server serving an XSS-safe mobile dark glass UI.
+- **Secure by Default**: Binds `127.0.0.1` by default with opt-in Wi-Fi/LAN access (`0.0.0.0`), 6-digit PIN authentication (`X-CX-Token`), and live queue/pause/resume/delete/add controls.
+
+**Native BitTorrent & Magnet Engine (`torrent.rs`)**
+- **BEP 3 Multi-Peer Engine + BEP 9 Magnet Metadata**: Concurrent multi-peer pipelined 16 KiB block downloads, BEP 10/BEP 9 `ut_metadata` magnet resolution, SHA-1 piece verification, multi-file writing/resume, and head/tail sequential streaming priority.
+- **RSS 2.0 & Atom Auto-Downloader (`rss.rs`)**: Polls configured feeds every 5 minutes and auto-queues matching links using include/exclude keyword filters.
+- **Offline Server Geolocation (`geo.rs`)**: Displays server country flag & region in Download Details without external telemetry.
+
+**Pro-Level Monochrome Glass UI & Browser Extension**
+- **Refined Glassmorphism**: Translucent charcoal surfaces (`#070709`, `#121216`), fine borders (`rgba(255,255,255,0.09)`), smooth hover animations, and zero colorful clutter.
+- **Live Pulsing Connectivity Dot**: Dynamic green/amber/red status dot indicating live desktop native messaging connection.
+- **Streamlined Popup**: 1-click clipboard paste button, instant quality switching, and responsive filter toolbar.
+- **Clean-room MIT Architecture**: High performance, zero NTFS stalling with native sparse file allocation.
+
+**Browser extension**
+- **Instagram, TikTok, X and Reddit**: the video button finds the post the video belongs to (even in a feed)
+  and offers Best / 1080p / 720p / 480p / 360p or MP3; the app fetches it with its sound.
+- **One click in your quality**: the button remembers the quality you picked last ("Download 720p"); its ▾
+  opens the full menu. Turn it off in the popup's Settings.
+- **Right-click → Download video with CX Downloader** on the video under the pointer.
+- **YouTube Shorts**: a small round button in the Short's own control row; it hides while you scroll and comes
+  back for the next Short, and it can be dragged anywhere.
+- **Download in browser** now writes a normal, indexed MP4: the sound no longer drops out partway through or
+  after skipping ahead.
+- The popup lists videos again (a translation step had emptied it), scrolls in one place, and its badge
+  counts the same videos the list shows.
+- Smaller things: the button is never cut off, waits for the player while a page loads, lights up as a whole
+  on hover; the menu has a sun / moon theme switch and one Cancel.
+- **Self-check**: when a site changes its layout so the button cannot find what it needs, a line appears in
+  the app's log.
+
+**App**
+- **Site Grabber redesign**: clear sections, file-type chips, a levels stepper, and a results list.
+- List headers with icons (Size, Status, Speed, Time left, Date), centred with their values; a selected row is
+  a soft tint without an outline; Add URL looks like the other toolbar buttons.
+- The toolbar fits narrow windows (icons only, then fewer buttons) and never covers Settings; Settings opens
+  even while a dialog is open.
+- Double-click a running download, or right-click → **Show download window**, to open its progress window.
+
+## Updating from 0.9.9
+
+Use **Update now** in the app: it downloads this release from GitHub Releases, checks SHA-256 integrity, replaces files, and restarts. Then reload the browser
+extension (chrome://extensions → reload) with the files from this release.
+
+## Install
+
+**Windows 10/11.**
+- **GUI Installer**: Double-click `CXDownloader-Setup-1.0.0.exe` for an easy 1-click guided installation wizard.
+- **Portable**: Extract `CXDownloader-1.0.0-windows-x64.zip` and run `cx-downloader.exe` directly.
+
+**Browser extension (1.0.0).**
+- Chrome / Edge / Brave: extract `CXDownloader-Extension-Chrome-Edge-1.0.0.zip`, open `chrome://extensions`, enable
+  Developer mode, **Load unpacked** → the `browser-extension` folder.
+- Firefox: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** →
+  `CXDownloader-Firefox-1.0.0.xpi`.
+- Then in the app: Settings → Browser Integration → **Install** for your browser.
+
+## Media helpers
+
+Settings → Plugins downloads and updates **yt-dlp**, **FFmpeg + ffprobe** and a portable
+**JavaScript runtime** (Deno) into the app's own folder — no installers, no PATH changes, no sudo.
+System copies on PATH or a custom file can be chosen instead.
+
+RAR archives are read with the UnRAR source code (freeware licence, extraction only); see `NOTICE.md`.

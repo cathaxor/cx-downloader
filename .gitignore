@@ -1,0 +1,9 @@
+/target
+*.zip
+*.xpi
+*.pdb
+/target-*/
+/dist/
+/mister_inspect/
+__pycache__/
+*.pyc

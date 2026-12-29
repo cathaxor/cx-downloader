@@ -1,0 +1,220 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+/* Modern monochrome glass theme with refined pro-level tokens */
+:root {
+  --bg:#070709; --card:rgba(22,22,27,.65); --hover:rgba(32,32,38,.85); --line:rgba(255,255,255,.09);
+  --line-light:rgba(255,255,255,.15);
+  --text:#f4f4f6; --dim:#a1a1aa; --muted:#71717a; --accent:#ffffff; --accent-soft:rgba(255,255,255,.12);
+  --ok:#22c55e; --bad:#ef4444; --warn:#eab308; --thumb:#141417;
+  --glass-blur:blur(16px);
+  --card-shadow:0 6px 20px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.06);
+}
+* { box-sizing:border-box; }
+body { width:440px; margin:0; background:var(--bg); color:var(--text);
+  font:13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing:antialiased; overflow:hidden; }
+button, input, select { font:inherit; color:inherit; }
+
+.top { display:flex; align-items:center; gap:10px; padding:12px 14px 11px; background:rgba(12,12,15,.8); backdrop-filter:var(--glass-blur); border-bottom:1px solid var(--line); margin-bottom:10px; }
+.logo { width:24px; height:24px; border-radius:6px; background:#000000; border:1px solid rgba(255,255,255,.16); display:grid; place-items:center; flex:none; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,.6); }
+.logo img { width:100%; height:100%; object-fit:contain; display:block; }
+.brand { font-weight:700; font-size:14.5px; letter-spacing:-0.02em; flex:1; color:#ffffff; }
+.conn { font-size:11px; font-weight:600; padding:3px 9px 3px 7px; border-radius:99px; background:var(--card); border:1px solid var(--line); color:var(--dim); white-space:nowrap; display:inline-flex; align-items:center; gap:6px; transition:all .2s ease; }
+.conn::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; display:inline-block; flex:none; }
+.conn.ok { background:rgba(34,197,94,.12); border-color:rgba(34,197,94,.32); color:#4ade80; }
+.conn.ok::before { background:#22c55e; box-shadow:0 0 8px rgba(34,197,94,.85); animation:pulse-dot 2s infinite ease-in-out; }
+.conn.bad { background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.32); color:#f87171; }
+.conn.bad::before { background:#ef4444; box-shadow:0 0 6px rgba(239,68,68,.8); }
+.conn.warn { background:rgba(234,179,8,.12); border-color:rgba(234,179,8,.32); color:#fbbf24; }
+.conn.warn::before { background:#eab308; box-shadow:0 0 6px rgba(234,179,8,.8); }
+@keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
+
+.tabs { display:flex; gap:4px; margin:0 14px 10px; padding:3px; background:rgba(255,255,255,.035); border:1px solid var(--line); border-radius:10px; }
+.tab { all:unset; flex:1; text-align:center; padding:6px 0; border-radius:7px; cursor:pointer; color:var(--dim); font-weight:600; font-size:12.5px; transition:all .15s cubic-bezier(0.4,0,0.2,1); display:flex; align-items:center; justify-content:center; }
+.tab:hover:not(.on) { color:var(--text); background:rgba(255,255,255,.05); }
+.tab.on { background:rgba(28,28,34,.92); border:1px solid rgba(255,255,255,.16); color:#ffffff; font-weight:700; box-shadow:0 2px 10px rgba(0,0,0,.5); }
+.tab .n { display:inline-block; min-width:17px; padding:1px 5px; margin-left:5px; border-radius:99px; font-size:10px; font-weight:700; line-height:1.2; background:rgba(255,255,255,.2); color:#ffffff; }
+.tab:not(.on) .n { background:rgba(255,255,255,.08); color:var(--dim); }
+.tab .n:empty { display:none; }
+
+/* toolbar: filter menu, title search, quick actions */
+.tools { display:flex; gap:6px; align-items:center; margin:0 14px 10px; }
+.ib { all:unset; box-sizing:border-box; width:32px; height:32px; flex:none; border-radius:8px; display:grid; place-items:center;
+  background:var(--card); border:1px solid var(--line); cursor:pointer; color:var(--dim); position:relative; transition:all .15s cubic-bezier(0.4,0,0.2,1); backdrop-filter:blur(8px); }
+.ib:hover { background:var(--hover); border-color:var(--line-light); color:#ffffff; transform:translateY(-1px); }
+.ib:active { transform:scale(0.96); }
+.ib.on { background:#24242c; border-color:rgba(255,255,255,.34); color:#ffffff; box-shadow:0 2px 8px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12); }
+.ib.off { color:var(--bad); border-color:rgba(239,68,68,.3); background:rgba(239,68,68,.08); }
+.ib svg { width:15px; height:15px; }
+
+.search { flex:1; min-width:0; display:flex; align-items:center; gap:8px; height:32px; padding:0 10px; border-radius:8px; background:var(--card); border:1px solid var(--line); transition:all .18s ease; backdrop-filter:blur(8px); }
+.search:focus-within { border-color:rgba(255,255,255,.32); background:rgba(30,30,36,.85); box-shadow:0 0 0 2px rgba(255,255,255,.08); }
+.search svg { width:14px; height:14px; color:var(--muted); flex:none; }
+.search input { all:unset; flex:1; min-width:0; font-size:12px; color:#ffffff; }
+.search input::placeholder { color:var(--muted); }
+
+.view { padding:0 14px 12px; max-height:440px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.15) transparent; }
+#videosView { max-height:400px; }
+.view[hidden] { display:none; }
+
+.group { margin-bottom:8px; }
+.ghead { display:flex; align-items:center; gap:7px; padding:8px 4px 6px; cursor:pointer; user-select:none; }
+.ghead b { font-size:12px; color:#ffffff; }
+.ghead .n { color:var(--muted); font-weight:600; font-size:11px; }
+.ghead .sub { color:var(--muted); font-size:11px; flex:1; }
+.ghead .chev { color:var(--dim); transition:transform .15s; }
+.group.closed .chev { transform:rotate(-90deg); }
+.group.closed .gbody { display:none; }
+.pillsrc { font-size:10px; font-weight:700; padding:2px 7px; border-radius:99px; background:rgba(255,255,255,.1); color:#ffffff; }
+.pillsrc.br { background:rgba(34,197,94,.15); color:#4ade80; }
+
+.notice { padding:9px 12px; margin-bottom:8px; border-radius:8px; background:rgba(245,158,11,.1); border:1px solid rgba(245,158,11,.24); color:var(--warn); font-size:11.5px; }
+.sec { display:flex; align-items:center; justify-content:space-between; margin:8px 0 6px; color:var(--dim); font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+
+.card { display:flex; gap:12px; padding:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:8px; box-shadow:var(--card-shadow); transition:all .18s cubic-bezier(0.4,0,0.2,1); backdrop-filter:var(--glass-blur); }
+.card:hover { background:var(--hover); border-color:var(--line-light); transform:translateY(-1px); }
+.thumb { position:relative; flex:none; width:96px; height:56px; border-radius:6px; overflow:hidden; background:var(--thumb); border:1px solid rgba(255,255,255,.08); }
+.thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.thumb .dur { position:absolute; right:4px; bottom:4px; padding:1px 4px; border-radius:4px; background:rgba(0,0,0,.85); border:1px solid rgba(255,255,255,.18); color:#fff; font-size:9.5px; font-weight:600; font-feature-settings:"tnum"; }
+.thumb .ph { position:absolute; inset:0; display:grid; place-items:center; color:#fff; opacity:.85; }
+
+.body { flex:1; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.title { font-weight:600; font-size:12.5px; line-height:1.35; color:#f4f4f5; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; }
+.meta { display:flex; align-items:center; gap:6px; color:var(--dim); font-size:11px; }
+.tag { padding:1px 6px; border-radius:4px; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.1); color:#ffffff; font-weight:700; font-size:9.5px; letter-spacing:.03em; }
+.queued { color:var(--ok); font-weight:600; }
+
+.row { display:flex; gap:6px; align-items:center; }
+select { flex:1; min-width:0; height:30px; padding:0 8px; background:#141417; border:1px solid var(--line); border-radius:6px; color:#ffffff; font-size:11.5px; cursor:pointer; transition:border-color .15s; }
+select:focus { outline:none; border-color:rgba(255,255,255,.3); }
+
+.dl { all:unset; box-sizing:border-box; height:30px; padding:0 12px; border-radius:6px; background:#1c1c22; border:1px solid rgba(255,255,255,.18); color:#ffffff; font-size:11.5px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:5px; white-space:nowrap; transition:all .15s ease; }
+.dl:hover { background:#282832; border-color:rgba(255,255,255,.35); box-shadow:0 2px 8px rgba(0,0,0,.4); }
+.dl:active { transform:scale(0.97); }
+.dl.br { background:rgba(34,197,94,.15); border-color:rgba(34,197,94,.35); color:#4ade80; }
+.dl.br:hover { background:rgba(34,197,94,.25); border-color:#22c55e; color:#ffffff; }
+.dl[disabled] { opacity:.45; cursor:default; pointer-events:none; }
+.dl svg { width:13px; height:13px; }
+
+.more { all:unset; box-sizing:border-box; width:28px; height:30px; border-radius:6px; display:grid; place-items:center; cursor:pointer; color:var(--dim); position:relative; border:1px solid var(--line); background:var(--card); transition:all .15s ease; }
+.more:hover { background:var(--hover); color:#ffffff; border-color:rgba(255,255,255,.2); }
+.menu { position:absolute; right:0; top:34px; z-index:10; min-width:180px; padding:5px; background:#121216; border:1px solid rgba(255,255,255,.14); border-radius:8px; box-shadow:0 12px 32px rgba(0,0,0,.7); backdrop-filter:var(--glass-blur); }
+.menu button { all:unset; display:block; width:100%; box-sizing:border-box; padding:7px 10px; border-radius:6px; cursor:pointer; color:var(--text); font-size:11.5px; text-align:left; transition:background .12s; }
+.menu button:hover { background:rgba(255,255,255,.08); color:#ffffff; }
+.menu button.sel { color:#ffffff; font-weight:700; background:rgba(255,255,255,.05); }
+
+.empty { text-align:center; color:var(--dim); padding:26px 14px; }
+.empty b { display:block; color:var(--text); font-size:13.5px; margin-bottom:5px; }
+
+.manual { display:flex; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
+.manual input[type=text] { flex:1; min-width:0; height:34px; padding:0 12px; background:var(--card); border:1px solid var(--line); border-radius:8px; color:#ffffff; font-size:12px; transition:all .15s ease; }
+.manual input[type=text]:focus { outline:none; border-color:rgba(255,255,255,.3); background:rgba(255,255,255,.06); }
+.btn { all:unset; box-sizing:border-box; height:34px; padding:0 14px; border-radius:8px; background:var(--card); border:1px solid var(--line); cursor:pointer; font-weight:600; font-size:12px; display:flex; align-items:center; justify-content:center; gap:6px; color:var(--text); transition:all .15s ease; }
+.btn:hover { background:var(--hover); border-color:rgba(255,255,255,.2); color:#ffffff; }
+.btn.primary { background:#1c1c22; border:1px solid rgba(255,255,255,.18); color:#ffffff; }
+.btn.primary:hover { background:#282832; border-color:rgba(255,255,255,.35); box-shadow:0 2px 8px rgba(0,0,0,.4); }
+
+/* downloads tab */
+.job { padding:10px 12px; background:var(--card); border:1px solid var(--line); border-left:3px solid rgba(255,255,255,.4); border-radius:10px; margin-bottom:8px; box-shadow:var(--card-shadow); transition:all .15s; }
+.job:hover { background:var(--hover); border-color:rgba(255,255,255,.16); }
+.job.done { border-left-color:var(--ok); } .job.failed, .job.cancelled { border-left-color:var(--bad); }
+.job.paused, .job.queued { border-left-color:var(--warn); }
+.job .jt { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); }
+.job .jt .src { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.job .jn { font-weight:600; font-size:12.5px; margin:4px 0; word-break:break-all; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:#ffffff; }
+.job .jb { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); }
+.job .jb .grow { flex:1; }
+.bar { height:5px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; margin:7px 0 5px; }
+.bar i { display:block; height:100%; background:var(--ok); border-radius:99px; transition:width .3s ease; }
+.bar.ind i { width:35% !important; animation:slide 1.2s linear infinite; }
+@keyframes slide { from { margin-left:-35%; } to { margin-left:100%; } }
+.chip { padding:2px 7px; border-radius:4px; font-weight:700; font-size:9.5px; background:rgba(255,255,255,.1); color:#ffffff; }
+.chip.ok { background:rgba(34,197,94,.15); color:#4ade80; } .chip.bad { background:rgba(239,68,68,.15); color:#f87171; }
+.chip.warn { background:rgba(245,158,11,.15); color:#fbbf24; }
+.ja { all:unset; cursor:pointer; color:var(--dim); width:24px; height:24px; display:grid; place-items:center; border-radius:6px; transition:all .12s; }
+.ja:hover { background:var(--hover); color:#ffffff; }
+.ja svg { width:14px; height:14px; }
+.err { color:#f87171; font-size:11px; margin-top:3px; }
+
+/* settings */
+.opt { display:flex; align-items:center; gap:12px; padding:12px; background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:8px; box-shadow:var(--card-shadow); transition:border-color .15s; }
+.opt:hover { border-color:rgba(255,255,255,.16); }
+.opt .txt { flex:1; }
+.opt .txt b { display:block; font-weight:600; font-size:12.5px; color:#ffffff; }
+.opt .txt span { color:var(--dim); font-size:11px; line-height:1.35; display:block; margin-top:1px; }
+
+.sw { position:relative; width:38px; height:22px; flex:none; }
+.sw input { position:absolute; opacity:0; width:0; height:0; pointer-events:none; }
+.sw i { position:absolute; inset:0; border-radius:99px; background:#18181c; border:1px solid #33333d; cursor:pointer; transition:background .2s cubic-bezier(0.4,0,0.2,1), border-color .2s; }
+.sw i::after { content:""; position:absolute; left:2px; top:2px; width:16px; height:16px; border-radius:50%; background:#71717a; box-shadow:0 1px 3px rgba(0,0,0,.4); transition:transform .2s cubic-bezier(0.4,0,0.2,1), background .2s; }
+.sw input:checked + i { background:#22c55e; border-color:#22c55e; }
+.sw input:checked + i::after { transform:translateX(16px); background:#ffffff; box-shadow:0 2px 5px rgba(0,0,0,.4); }
+.sw input:disabled + i { opacity:.4; cursor:default; }
+.opt input[type=text] { display:block; width:100%; height:32px; padding:0 10px; background:#141417; border:1px solid var(--line); border-radius:6px; color:#ffffff; font-size:12px; }
+.opt input[type=text]:focus { outline:none; border-color:rgba(255,255,255,.3); }
+label.fl { display:block; color:var(--dim); font-size:11px; margin:2px 0 5px; font-weight:500; }
+#status { min-height:16px; padding:0 14px 10px; color:var(--dim); font-size:11px; transition:color .15s; }
+#status.ok { color:#4ade80; } #status.bad { color:#f87171; }
+</style></head>
+<body>
+<div class="top">
+  <div class="logo"><img src="icons/icon-32.png" alt="CX"></div>
+  <div class="brand">CX Downloader</div>
+  <div class="conn" id="conn" data-i18n="popChecking">Checking…</div>
+</div>
+<div class="tabs">
+  <button class="tab on" id="tabVideos" data-i18n="popVideos">Videos<span class="n" id="count"></span></button>
+  <button class="tab" id="tabDownloads" data-i18n="popDownloads">Downloads<span class="n" id="dlCount"></span></button>
+  <button class="tab" id="tabSettings" data-i18n="popSettings">Settings</button>
+</div>
+
+<div id="viewVideos">
+  <div class="tools">
+    <button class="ib" id="filterBtn" title="Show: all, videos, streams or other files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg></button>
+    <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" name="q" placeholder="Filter by title"></label>
+    <button class="ib" id="autoBtn" title="Send the browser's downloads to the app automatically"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></button>
+    <button class="ib" id="detectBtn" title="Video detection on/off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></button>
+    <button class="ib" id="pauseBtn" title="Pause all downloads in the app"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+    <button class="ib" id="refreshBtn" title="Look for videos on this page again"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+    <button class="ib" id="clearBtn" title="Clear what was found on this page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+  </div>
+  <div class="view" id="videosView">
+    <div id="videos"></div>
+    <div class="manual">
+      <input type="text" id="url" placeholder="Paste a link to download…">
+      <button class="btn" id="pasteBtn" title="Paste link from clipboard"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg></button>
+      <button class="btn primary" id="send" data-i18n="popSend">Send</button>
+    </div>
+  </div>
+</div>
+
+<div class="view" id="viewDownloads" hidden>
+  <div id="downloads"></div>
+</div>
+
+<div class="view" id="viewSettings" hidden>
+  <div class="opt"><div class="txt"><b data-i18n="popCapture">Capture browser downloads</b><span data-i18n="popCaptureHint">Hand every download to CX Downloader.</span></div>
+    <label class="sw"><input type="checkbox" id="auto"><i></i></label></div>
+  <div class="opt"><div class="txt"><b data-i18n="popVideoDetection">Video detection</b><span data-i18n="popVideoHint">Find videos on pages and show the download bar on players.</span></div>
+    <label class="sw"><input type="checkbox" id="detect"><i></i></label></div>
+  <div class="opt"><div class="txt"><b data-i18n="popDeep">Deep video detection</b><span data-i18n="popDeepHint">Reads the first 4 KB of unlabeled responses to find hidden streams.</span></div>
+    <label class="sw"><input type="checkbox" id="deep"><i></i></label></div>
+  <div class="opt"><div class="txt"><b data-i18n="popOneClick">One-click download in my last quality</b><span data-i18n="popOneClickHint">The video button downloads the quality you picked last; its ▾ opens the menu.</span></div>
+    <label class="sw"><input type="checkbox" id="oneClick"><i></i></label></div>
+  <div class="opt"><div class="txt"><b data-i18n="popHideBubble">Hide browser download bubble</b><span data-i18n="popBubbleHint">While capture is on and the app is connected.</span></div>
+    <label class="sw"><input type="checkbox" id="hideUI"><i></i></label></div>
+  <div class="opt" style="display:block">
+    <label class="fl" for="minSize" data-i18n="popMinSize">Ignore files smaller than (KB)</label>
+    <input type="text" id="minSize" placeholder="100">
+    <label class="fl" for="block" style="margin-top:10px" data-i18n="popNeverSites">Never capture from these sites</label>
+    <input type="text" id="block" placeholder="example.com, other.org">
+    <div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn primary" id="saveFilters" data-i18n="popSaveFilters">Save filters</button></div>
+  </div>
+  <div class="row" style="margin-top:4px"><button class="btn" id="restoreVideoButtons" data-i18n="popRestoreButtons">Show hidden video buttons again</button></div>
+</div>
+<div id="status"></div>
+<script src="rank.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

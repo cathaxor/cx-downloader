@@ -1,0 +1,122 @@
+name: Build & Release CX Downloader
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run browser extension tests
+        shell: bash
+        run: node --test browser-extension/*.test.js
+      - name: Run Rust workspace tests
+        run: cargo test --locked --workspace
+      - name: Package Windows Setup Wizard, Portable ZIP, and Extensions
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CXDownloader-Windows
+          path: |
+            dist/CXDownloader-Setup-*.exe
+            dist/CXDownloader-*-windows-x64.zip
+            dist/CXDownloader-Extension-Chrome-Edge-*.zip
+            dist/CXDownloader-Firefox-*.xpi
+
+  macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: node --test browser-extension/*.test.js
+      - run: cargo test --locked --bin cx-downloader && cargo test --locked -p downloadcraft-engine
+      - run: cargo build --locked --release --bin cx-downloader --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: lipo -create target/aarch64-apple-darwin/release/cx-downloader target/x86_64-apple-darwin/release/cx-downloader -output /tmp/cx-downloader
+      - run: python scripts/package.py --platform macos --arch Universal --binary /tmp/cx-downloader
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CXDownloader-macOS
+          path: dist/*.zip
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libgl1-mesa-dev libdbus-1-dev libxkbcommon-dev rpm squashfs-tools
+      - run: pip install cargo-zigbuild ziglang==0.17.0
+      - run: node --test browser-extension/*.test.js
+      - run: cargo test --locked --bin cx-downloader && cargo test --locked -p downloadcraft-engine
+      - run: cargo zigbuild --locked --release --bin cx-downloader --target x86_64-unknown-linux-gnu.2.28
+      - name: Package DEB, RPM and AppImage
+        run: |
+          curl -fL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o /tmp/runtime-x86_64
+          python scripts/package_linux.py --binary target/x86_64-unknown-linux-gnu/release/cx-downloader --runtime /tmp/runtime-x86_64
+          for image in dist/CXDownloader-*-x86_64.AppImage; do "$image" --appimage-extract-and-run --version; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CXDownloader-Linux
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+
+  release:
+    needs: [windows, macos, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "CX Downloader ${TAG}" \
+              --notes-file RELEASE-NOTES.md
+          fi
