@@ -129,6 +129,33 @@ impl Default for InstallerApp {
     }
 }
 
+fn primary_btn(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .size(13.0)
+            .strong()
+            .color(egui::Color32::from_rgb(9, 11, 16)),
+    )
+    .fill(egui::Color32::from_rgb(242, 244, 248))
+    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::WHITE))
+    .corner_radius(8.0)
+    .min_size(egui::vec2(min_w, 34.0));
+    ui.add(btn)
+}
+
+fn secondary_btn(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .size(12.5)
+            .color(egui::Color32::from_rgb(215, 220, 230)),
+    )
+    .fill(egui::Color32::from_rgb(22, 24, 32))
+    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(48, 52, 66)))
+    .corner_radius(8.0)
+    .min_size(egui::vec2(min_w, 34.0));
+    ui.add(btn)
+}
+
 impl eframe::App for InstallerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Enforce dark glass styling
@@ -157,7 +184,34 @@ impl eframe::App for InstallerApp {
                     let wizard_label = if self.is_uninstaller { "Uninstall Wizard" } else { "Setup Wizard" };
                     ui.label(egui::RichText::new(wizard_label).size(12.0).color(egui::Color32::from_rgb(160, 160, 160)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new("v1.0.0").size(11.0).color(egui::Color32::from_rgb(120, 120, 120)));
+                        ui.label(
+                            egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                .size(11.0)
+                                .color(egui::Color32::from_rgb(130, 136, 150)),
+                        );
+                        if !self.is_uninstaller {
+                            let step_tag = match self.step {
+                                Step::Welcome => Some("Step 1 / 3"),
+                                Step::Options => Some("Step 2 / 3"),
+                                Step::Installing | Step::Finished => Some("Step 3 / 3"),
+                                _ => None,
+                            };
+                            if let Some(tag) = step_tag {
+                                ui.add_space(6.0);
+                                egui::Frame::NONE
+                                    .fill(egui::Color32::from_rgb(22, 24, 32))
+                                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(46, 50, 64)))
+                                    .corner_radius(99.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new(tag)
+                                                .size(10.0)
+                                                .color(egui::Color32::from_rgb(185, 192, 205)),
+                                        );
+                                    });
+                            }
+                        }
                     });
                 });
 
@@ -225,7 +279,7 @@ impl InstallerApp {
 
         ui.add_space(24.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add(egui::Button::new(egui::RichText::new("Next  >").size(13.0).strong()).min_size(egui::vec2(104.0, 34.0))).clicked() {
+            if primary_btn(ui, "Next  >", 112.0).clicked() {
                 self.step = Step::Options;
             }
         });
@@ -265,11 +319,11 @@ impl InstallerApp {
 
         ui.add_space(26.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new("<  Back").min_size(egui::vec2(96.0, 34.0))).clicked() {
+            if secondary_btn(ui, "<  Back", 96.0).clicked() {
                 self.step = Step::Welcome;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new(egui::RichText::new("Install Now").strong()).min_size(egui::vec2(120.0, 34.0))).clicked() {
+                if primary_btn(ui, "Install Now", 126.0).clicked() {
                     self.step = Step::Installing;
                     self.install_started = false;
                 }
@@ -348,7 +402,7 @@ impl InstallerApp {
 
         ui.add_space(30.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add(egui::Button::new(egui::RichText::new("Finish").strong()).min_size(egui::vec2(100.0, 34.0))).clicked() {
+            if primary_btn(ui, "Finish", 112.0).clicked() {
                 if self.launch_after_install {
                     let exe = PathBuf::from(&self.dest_dir).join("cx-downloader.exe");
                     let _ = std::process::Command::new(exe).spawn();
@@ -727,7 +781,7 @@ fn register_uninstall_entry(target_dir: &Path, target_exe: &Path) -> anyhow::Res
     let dir_str = target_dir.to_string_lossy();
 
     let _ = winreg::native::set_hkcu_string(subkey, "DisplayName", "CX Downloader");
-    let _ = winreg::native::set_hkcu_string(subkey, "DisplayVersion", "1.0.0");
+    let _ = winreg::native::set_hkcu_string(subkey, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = winreg::native::set_hkcu_string(subkey, "Publisher", "CX Downloader Team");
     let _ = winreg::native::set_hkcu_string(subkey, "DisplayIcon", &exe_str);
     let _ = winreg::native::set_hkcu_string(subkey, "InstallLocation", &dir_str);

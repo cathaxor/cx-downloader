@@ -1,6 +1,17 @@
-# CX Downloader 1.0.0 — Final Pro Release: GUI Installer, 30+ Video Sites, Debrid & Remote Control
+# CX Downloader 1.0.1 — Polished Pro UI Release
 
-## What's new in 1.0.0 Pro
+## What's new in 1.0.1
+
+**Full UI Polish (Desktop App, Settings, Installer, Extension & Remote Dashboard)**
+- **High-Contrast Monochrome Hero CTAs**: Crisp inverted primary buttons (`Add URL`, `Save`, `Download Now`, `Install Now`, `Add RSS Feed`) across both Dark and Light themes for effortless visual hierarchy.
+- **Refined Download Table & Badges**: Specular-highlighted 5px capsule progress bars, glowing status pills (`Finished`, `Failed`, `Queued`), and theme-aware crisp checkboxes.
+- **Redesigned Glass Empty State & Live Status Bar**: Clean welcome card with capability chips when the list is empty, plus live `● Remote :PORT`, `✦ Debrid`, and emerald `↓ speed` indicators in the bottom status bar.
+- **Settings Window Polish**: Fixed the white-on-white active theme tile checkmark in Dark mode, added a 3px active left indicator pill to the navigation rail, and upgraded Save & Pro Tools actions.
+- **Setup Wizard, Extension Popup & Remote Dashboard**: Added `Step 1/3` progress pill and high-contrast buttons in `CXDownloader-Setup-1.0.1.exe`, ambient radial glass spotlight + custom thin scrollbars in the browser extension popup, and live total speed + gradient progress bars in the PIN-protected Remote Web Dashboard.
+
+---
+
+## Included from 1.0.0 Pro
 
 **Standalone Graphical Setup Wizard (`CXDownloader-Setup-1.0.0.exe`)**
 - **Modern Windows GUI Installer**: Built with Rust/egui matching the dark monochrome aesthetic.

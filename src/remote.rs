@@ -510,32 +510,36 @@ fn render_dashboard_html() -> &'static str {
   --text: #f4f4f5; --dim: #a1a1aa; --ok: #22c55e; --err: #f87171;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 16px; max-width: 680px; margin: 0 auto; }
+body { background: radial-gradient(ellipse 90% 40% at 50% -10%, rgba(255,255,255,0.06), transparent 70%), var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 18px; max-width: 680px; margin: 0 auto; min-height: 100vh; }
 header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; }
-.badge { font-size: 11px; padding: 3px 8px; border-radius: 99px; background: rgba(34,197,94,0.15); color: var(--ok); font-weight: 600; }
-.badge.locked { background: rgba(248,113,113,0.15); color: var(--err); }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 17px; letter-spacing: -0.02em; }
+.brand-pill { font-size: 11px; font-weight: 800; padding: 3px 7px; border-radius: 6px; background: #18181f; border: 1px solid rgba(255,255,255,0.16); color: #fff; }
+.badge { font-size: 11px; padding: 4px 10px; border-radius: 99px; background: rgba(34,197,94,0.15); border: 1px solid rgba(34,197,94,0.3); color: var(--ok); font-weight: 600; }
+.badge.locked { background: rgba(248,113,113,0.15); border-color: rgba(248,113,113,0.3); color: var(--err); }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 12px; backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
 .add-form { display: flex; gap: 8px; }
-input[type=text], input[type=password] { flex: 1; height: 38px; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 8px; color: #fff; padding: 0 12px; font-size: 13px; }
-input:focus { outline: none; border-color: rgba(255,255,255,0.3); }
-button { height: 38px; padding: 0 14px; border-radius: 8px; background: #1c1c22; border: 1px solid rgba(255,255,255,0.2); color: #fff; font-weight: 600; font-size: 12.5px; cursor: pointer; display: flex; align-items: center; gap: 5px; }
+input[type=text], input[type=password] { flex: 1; height: 40px; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 9px; color: #fff; padding: 0 13px; font-size: 13px; transition: border-color 0.15s; }
+input:focus { outline: none; border-color: rgba(255,255,255,0.38); }
+button { height: 40px; padding: 0 16px; border-radius: 9px; background: #f4f4f6; border: 1px solid #ffffff; color: #09090b; font-weight: 700; font-size: 12.5px; cursor: pointer; display: flex; align-items: center; gap: 5px; transition: transform 0.12s, background 0.15s; }
+button:hover { background: #ffffff; }
 button:active { transform: scale(0.97); }
 .queue-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 12px; color: var(--dim); }
-.item { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
-.item-title { font-size: 13.5px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; }
-.prog-bg { width: 100%; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; margin-bottom: 8px; }
-.prog-fill { height: 100%; background: var(--ok); border-radius: 99px; transition: width 0.3s; }
+.item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 13px; margin-bottom: 10px; transition: border-color 0.15s; }
+.item:hover { border-color: rgba(255,255,255,0.18); }
+.item-title { font-size: 13.5px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 7px; }
+.prog-bg { width: 100%; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; margin-bottom: 8px; }
+.prog-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); border-radius: 99px; transition: width 0.3s; }
 .meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); }
-.actions { display: flex; gap: 6px; margin-top: 8px; justify-content: flex-end; }
-.btn-sm { height: 28px; padding: 0 10px; font-size: 11px; border-radius: 6px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); }
+.actions { display: flex; gap: 6px; margin-top: 9px; justify-content: flex-end; }
+.btn-sm { height: 29px; padding: 0 11px; font-size: 11px; font-weight: 600; border-radius: 7px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); color: #f4f4f5; }
+.btn-sm:hover { background: rgba(255,255,255,0.15); }
 .err { color: var(--err); font-size: 12px; margin-top: 8px; }
 .hidden { display: none; }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><span>CX Downloader</span></div>
+  <div class="brand"><span class="brand-pill">CX</span><span>CX Downloader</span></div>
   <div id="statusBadge" class="badge locked">Locked</div>
 </header>
 
@@ -669,7 +673,9 @@ async function refresh() {
     setUnlocked();
     const data = await res.json();
     const list = document.getElementById('list');
-    document.getElementById('summary').textContent = `${data.length} task(s)`;
+    const totalSpeed = data.reduce((a, d) => a + (Number(d.speed_bytes_per_sec) || 0), 0);
+    const speedTxt = totalSpeed > 0 ? ` · ↓ ${(totalSpeed / 1024 / 1024).toFixed(2)} MB/s` : '';
+    document.getElementById('summary').textContent = `${data.length} task(s)${speedTxt}`;
     list.replaceChildren();
     if (data.length === 0) {
       const empty = document.createElement('div');

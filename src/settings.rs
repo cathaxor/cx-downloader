@@ -840,7 +840,7 @@ impl eframe::App for SettingsApp {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 foot_ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-                if button(&mut foot_ui, "Save", false).clicked() {
+                if button(&mut foot_ui, "Save", true).clicked() {
                     let saved=save(&self.s);
                     if saved && self.ytdlp_rx.is_none() {self.ytdlp_rx=Some(ytdlp_probe(false));self.ytdlp_busy=true;}
                     self.notice = if saved {
@@ -1003,43 +1003,56 @@ fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     let label = crate::i18n::t(label);
     let t = tok();
     let enabled = ui.is_enabled();
+    let dark = t.text.r() > 128;
     let fg = if primary {
-        Color32::WHITE
+        if dark {
+            Color32::from_rgb(0x09, 0x0b, 0x10)
+        } else {
+            Color32::WHITE
+        }
     } else if enabled {
         t.text2
     } else {
         t.muted
     };
+    let font = if primary { semi(11.0) } else { reg(11.0) };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), reg(11.0), fg);
+        .layout_no_wrap(label.to_owned(), font.clone(), fg);
     let size = Vec2::new(
         galley.size().x + 32.0,
-        (galley.size().y + 12.0).max(28.0),
+        (galley.size().y + 12.0).max(29.0),
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hov = resp.hovered() && enabled;
     let (bg, bd) = if primary {
-        if hov {
-            (Color32::from_rgb(0x28, 0x28, 0x28), Color32::from_rgb(0x48, 0x48, 0x48))
+        if dark {
+            if hov {
+                (Color32::WHITE, Color32::WHITE)
+            } else {
+                (Color32::from_rgb(0xee, 0xf2, 0xf6), Color32::WHITE)
+            }
+        } else if hov {
+            (Color32::from_rgb(0x24, 0x28, 0x36), Color32::from_rgb(0x24, 0x28, 0x36))
         } else {
-            (Color32::from_rgb(0x1c, 0x1c, 0x1c), Color32::from_rgb(0x33, 0x33, 0x33))
+            (Color32::from_rgb(0x11, 0x13, 0x1c), Color32::from_rgb(0x11, 0x13, 0x1c))
         }
     } else {
-        (if hov { t.btn_hover } else { t.btn }, t.btn_bd)
+        (
+            if hov { t.btn_hover } else { t.btn },
+            if hov { blend(t.btn_bd, t.text, 0.25) } else { t.btn_bd },
+        )
     };
-    // A hovered secondary button also brightens its label, so the highlight is
-    // unmistakable even where the fill step is small.
     let galley = if !primary && hov {
-        ui.painter().layout_no_wrap(label.to_owned(), reg(11.0), t.text)
+        ui.painter().layout_no_wrap(label.to_owned(), font, t.text)
     } else {
         galley
     };
     let p = ui.painter();
     p.rect(
         rect,
-        5.0,
+        6.0,
         bg,
         Stroke::new(1.0_f32, bd),
         StrokeKind::Inside,
@@ -1443,7 +1456,12 @@ fn theme_tile(
     if active {
         let bc = egui::pos2(prev.max.x - 8.0, prev.min.y + 8.0);
         p.circle_filled(bc, 7.5, t.accent);
-        let s = Stroke::new(1.6_f32, Color32::WHITE);
+        let tick_col = if t.accent.r() > 180 {
+            Color32::from_rgb(0x09, 0x0b, 0x10)
+        } else {
+            Color32::WHITE
+        };
+        let s = Stroke::new(1.6_f32, tick_col);
         p.line_segment([bc + Vec2::new(-3.2, -0.2), bc + Vec2::new(-1.0, 2.2)], s);
         p.line_segment([bc + Vec2::new(-1.0, 2.2), bc + Vec2::new(3.4, -2.6)], s);
     }
@@ -1949,24 +1967,41 @@ fn rail_item(ui: &mut Ui, glyph: &str, label: &str, active: bool) -> bool {
     let label = crate::i18n::t(label);
     let t = tok();
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     if active {
-        p.rect_filled(rect, 6.0, wash(t.accent, 30));
+        p.rect(
+            rect,
+            7.0,
+            wash(t.accent, 22),
+            Stroke::new(1.0_f32, wash(t.accent, 48)),
+            StrokeKind::Inside,
+        );
+        let pill = Rect::from_min_max(
+            egui::pos2(rect.left() + 2.0, rect.top() + 7.0),
+            egui::pos2(rect.left() + 4.5, rect.bottom() - 7.0),
+        );
+        p.rect_filled(pill, 1.5, t.accent);
     } else if resp.hovered() {
-        p.rect_filled(rect, 6.0, t.hover);
+        p.rect_filled(rect, 7.0, t.hover);
     }
-    let col = if active { t.accent } else { t.text2 };
+    let col = if active {
+        t.text
+    } else if resp.hovered() {
+        t.text
+    } else {
+        t.text2
+    };
     p.text(
-        egui::pos2(rect.left() + 10.0, rect.center().y),
+        egui::pos2(rect.left() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         glyph,
-        crate::fonts::icon(14.0),
+        crate::fonts::icon(14.5),
         col,
     );
     p.text(
-        egui::pos2(rect.left() + 32.0, rect.center().y),
+        egui::pos2(rect.left() + 34.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         if active { semi(11.5) } else { reg(11.5) },
@@ -4189,7 +4224,7 @@ impl SettingsApp {
             let mut r4 = field_row(ui, "rss_exc", "Exclude keywords", None, Some("Comma-separated (optional)."));
             field(&mut r4, &mut self.rss_new_exc, None, "arm64, beta");
 
-            if button(ui, "Add RSS Feed", false).clicked() {
+            if button(ui, "Add RSS Feed", true).clicked() {
                 let u = self.rss_new_url.trim().to_string();
                 if u.starts_with("http://") || u.starts_with("https://") {
                     let name = if self.rss_new_name.trim().is_empty() {

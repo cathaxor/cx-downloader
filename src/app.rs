@@ -807,8 +807,8 @@ fn icon_btn(ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
     .on_hover_text(tip)
 }
 
-/// A status in two lines that fit the row: the text, and a thin bar under
-/// it showing how far the file has come.
+/// A status in two lines that fit the row: the text, and a sleek capsule
+/// progress bar with subtle top specular highlight.
 fn status_bar_at(p: &egui::Painter, rect: egui::Rect, text: &str, frac: f32, color: egui::Color32) {
     let x0 = rect.min.x + 10.0;
     let x1 = (rect.max.x - 14.0).max(x0 + 20.0);
@@ -819,12 +819,26 @@ fn status_bar_at(p: &egui::Painter, rect: egui::Rect, text: &str, frac: f32, col
     let short = text.split_whitespace().next().unwrap_or(text);
     let text = if full > x1 - x0 && short.ends_with('%') { short } else { text };
     let shown = truncate_to_width(p, text, font.clone(), color, x1 - x0);
-    p.text(egui::pos2(x0, rect.center().y - 5.5), egui::Align2::LEFT_CENTER, shown, font, color);
-    let bar = egui::Rect::from_min_max(egui::pos2(x0, rect.center().y + 6.0), egui::pos2(x1, rect.center().y + 10.0));
-    p.rect_filled(bar, 2.0, pl().track);
-    let fw = (bar.width() * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { 4.0 } else { 0.0 });
+    p.text(egui::pos2(x0, rect.center().y - 6.0), egui::Align2::LEFT_CENTER, shown, font, color);
+    let bar = egui::Rect::from_min_max(egui::pos2(x0, rect.center().y + 5.5), egui::pos2(x1, rect.center().y + 10.5));
+    p.rect(
+        bar,
+        2.5,
+        pl().track,
+        egui::Stroke::new(0.75_f32, pl().bar_bd),
+        egui::StrokeKind::Inside,
+    );
+    let fw = (bar.width() * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { 5.0 } else { 0.0 });
     if fw > 0.0 {
-        p.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(fw, bar.height())), 2.0, color);
+        let fill_rect = egui::Rect::from_min_size(bar.min, egui::vec2(fw, bar.height()));
+        p.rect_filled(fill_rect, 2.5, color);
+        if fw > 6.0 {
+            let shine = egui::Rect::from_min_size(
+                egui::pos2(fill_rect.min.x + 2.0, fill_rect.min.y + 0.75),
+                egui::vec2(fw - 4.0, 1.25),
+            );
+            p.rect_filled(shine, 0.75, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 65));
+        }
     }
 }
 
@@ -833,15 +847,17 @@ fn status_dot_at(p: &egui::Painter, rect: egui::Rect, text: &str, color: egui::C
     let font = egui::FontId::proportional(10.5);
     let shown = truncate_to_width(p, text, font.clone(), color, (rect.width() - 34.0).max(12.0));
     let tw = p.layout_no_wrap(shown.clone(), font.clone(), color).size().x;
-    let pw = (tw + 26.0).min(rect.width() - 8.0).max(24.0);
-    let ph = 20.0;
+    let pw = (tw + 28.0).min(rect.width() - 8.0).max(26.0);
+    let ph = 21.0;
     let pr = egui::Rect::from_center_size(rect.center(), egui::vec2(pw, ph));
-    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 24);
-    let bd = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 58);
+    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 22);
+    let bd = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 64);
     p.rect(pr, ph / 2.0, bg, egui::Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
-    let x0 = pr.min.x + 10.0;
-    p.circle_filled(egui::pos2(x0, pr.center().y), 2.8, color);
-    p.text(egui::pos2(x0 + 7.5, pr.center().y), egui::Align2::LEFT_CENTER, shown, font, color);
+    let x0 = pr.min.x + 11.0;
+    let dot_c = egui::pos2(x0, pr.center().y);
+    p.circle_filled(dot_c, 4.5, egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 52));
+    p.circle_filled(dot_c, 2.5, color);
+    p.text(egui::pos2(x0 + 8.0, pr.center().y), egui::Align2::LEFT_CENTER, shown, font, color);
 }
 
 /// Small rounded status badge, painted into an explicit rect (no cursor use).
@@ -877,30 +893,38 @@ fn status_pill_at(p: &egui::Painter, rect: egui::Rect, text: &str, color: egui::
 
 /// Manual checkbox (paint only; input via manual routing).
 fn paint_check(p: &egui::Painter, rect: egui::Rect, checked: bool, hov: bool) {
-    p.rect_filled(
-        rect,
-        3.0,
-        if checked {
-            egui::Color32::from_rgb(0x22, 0x22, 0x22)
-        } else {
-            egui::Color32::TRANSPARENT
-        },
-    );
+    let dark = pl().txt.r() > 128;
+    let box_fill = if checked {
+        if dark { egui::Color32::from_rgb(0xf4, 0xf4, 0xf6) } else { egui::Color32::from_rgb(0x14, 0x16, 0x1f) }
+    } else if hov {
+        pl().hover_bg
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let box_stroke = if checked {
+        box_fill
+    } else if hov {
+        pl().txt
+    } else {
+        pl().dim.gamma_multiply(0.85)
+    };
+    p.rect_filled(rect, 3.5, box_fill);
     p.rect_stroke(
         rect,
-        3.0,
-        egui::Stroke::new(1.2_f32, if checked { egui::Color32::WHITE } else if hov { pl().txt } else { pl().dim }),
+        3.5,
+        egui::Stroke::new(1.2_f32, box_stroke),
         egui::StrokeKind::Inside,
     );
     if checked {
+        let tick = if dark { egui::Color32::from_rgb(0x09, 0x0b, 0x10) } else { egui::Color32::WHITE };
         let c = rect.center();
         p.line_segment(
-            [c + egui::vec2(-4.5, 0.0), c + egui::vec2(-1.5, 3.0)],
-            egui::Stroke::new(1.8_f32, egui::Color32::WHITE),
+            [c + egui::vec2(-3.5, 0.0), c + egui::vec2(-1.0, 2.5)],
+            egui::Stroke::new(1.8_f32, tick),
         );
         p.line_segment(
-            [c + egui::vec2(-1.5, 3.0), c + egui::vec2(4.5, -3.5)],
-            egui::Stroke::new(1.8_f32, egui::Color32::WHITE),
+            [c + egui::vec2(-1.0, 2.5), c + egui::vec2(3.8, -2.8)],
+            egui::Stroke::new(1.8_f32, tick),
         );
     }
 }
@@ -1078,17 +1102,20 @@ fn mbutton(
 ) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let p = ui.painter();
-    if primary {
-        let hov = man.hover(&rect);
-        let fill = if hov {
-            egui::Color32::from_rgb(0x28, 0x28, 0x30)
+    let dark = pl().txt.r() > 128;
+    let hov = man.hover(&rect);
+    let text_col = if primary {
+        let fill = if dark {
+            if hov { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xec, 0xef, 0xf4) }
+        } else if hov {
+            egui::Color32::from_rgb(0x24, 0x28, 0x36)
         } else {
-            egui::Color32::from_rgb(0x1a, 0x1a, 0x20)
+            egui::Color32::from_rgb(0x11, 0x13, 0x1c)
         };
-        let stroke_color = if hov {
-            egui::Color32::from_rgb(0x55, 0x55, 0x60)
+        let stroke_color = if dark {
+            egui::Color32::WHITE
         } else {
-            egui::Color32::from_rgb(0x38, 0x38, 0x40)
+            egui::Color32::from_rgb(0x2a, 0x30, 0x40)
         };
         p.rect_filled(rect, 8.0, fill);
         p.rect_stroke(
@@ -1097,22 +1124,15 @@ fn mbutton(
             egui::Stroke::new(1.0_f32, stroke_color),
             egui::StrokeKind::Inside,
         );
-        if rect.width() > 14.0 {
-            let hl_line = egui::Rect::from_min_max(
-                egui::pos2(rect.min.x + 8.0, rect.min.y + 1.0),
-                egui::pos2(rect.max.x - 8.0, rect.min.y + 2.0),
-            );
-            p.rect_filled(hl_line, 0.5, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+        if dark {
+            egui::Color32::from_rgb(0x09, 0x0b, 0x10)
+        } else {
+            egui::Color32::WHITE
         }
     } else {
-        let hov = man.hover(&rect);
-        let fill = if hov {
-            pl().surface_lt
-        } else {
-            pl().surface
-        };
+        let fill = if hov { pl().surface_lt } else { pl().surface };
         let stroke_color = if hov {
-            egui::Color32::from_rgb(0x40, 0x40, 0x48)
+            mix(pl().modal_bd, pl().txt, 0.28)
         } else {
             pl().modal_bd
         };
@@ -1123,11 +1143,11 @@ fn mbutton(
             egui::Stroke::new(1.0_f32, stroke_color),
             egui::StrokeKind::Inside,
         );
-    }
-    let text_col = if primary { egui::Color32::WHITE } else { pl().txt };
+        if hov { pl().txt } else { pl().txt.gamma_multiply(0.9) }
+    };
     let g = p.layout_no_wrap(
         label.to_string(),
-        egui::FontId::proportional(13.0),
+        if primary { crate::fonts::semi(12.5) } else { egui::FontId::proportional(12.5) },
         text_col,
     );
     p.galley(
@@ -2024,15 +2044,26 @@ fn add_url_button(ui: &mut egui::Ui, man: &ManState, hot: bool) -> egui::Rect {
     } else {
         ui.ctx().data_mut(|d| d.remove::<f64>(egui::Id::new("add_url_hot_since")));
     }
-    // Elevated primary glass pill button at rest, brighter on hover
-    let fill = if hov { pl().glass_hover } else { pl().glass_surface };
-    let border = if hov {
-        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+    // High-contrast monochrome hero button (crisp white pill in dark mode, obsidian in light mode)
+    let dark = pl().txt.r() > 128;
+    let fill = if dark {
+        if hov { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xee, 0xf2, 0xf6) }
+    } else if hov {
+        egui::Color32::from_rgb(0x24, 0x28, 0x36)
     } else {
-        pl().glass_bd
+        egui::Color32::from_rgb(0x11, 0x13, 0x1c)
+    };
+    let border = if dark {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::from_rgb(0x26, 0x2b, 0x38)
     };
     p.rect(rect, 8.0, fill, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-    let c = if hov { pl().txt } else { pl().txt.gamma_multiply(0.9) };
+    let c = if dark {
+        egui::Color32::from_rgb(0x09, 0x0b, 0x10)
+    } else {
+        egui::Color32::WHITE
+    };
     p.text(
         egui::pos2(rect.min.x + 20.0, rect.center().y),
         egui::Align2::CENTER_CENTER,
@@ -7617,22 +7648,51 @@ impl eframe::App for CraftApp {
             .frame(egui::Frame::new().fill(pl().bg).inner_margin(egui::Margin {
                 left: 14,
                 right: 14,
-                top: 3,
-                bottom: 3,
+                top: 4,
+                bottom: 5,
             }))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
                     let active = self.tasks.len();
                     let total = self.downloads.len();
                     let total_speed: f64 = self.downloads.iter().map(|d| d.speed_bps).sum();
-                    let mut left = format!("{active} downloading · {total} in list");
+                    ui.label(
+                        egui::RichText::new(format!("{active} downloading · {total} in list"))
+                            .size(10.5)
+                            .color(pl().dim),
+                    );
                     if total_speed > 0.0 {
-                        left.push_str(&format!("   ↓ {}", format_speed(total_speed)));
+                        ui.label(
+                            egui::RichText::new(format!("↓ {}", format_speed(total_speed)))
+                                .size(10.5)
+                                .strong()
+                                .color(pl().success),
+                        );
                     }
-                    ui.label(egui::RichText::new(left).size(10.5).color(pl().dim));
+                    if let Some(h) = &self.remote_handle {
+                        if h.running.load(Ordering::SeqCst) {
+                            ui.label(
+                                egui::RichText::new(format!("● Remote :{}", h.config.port))
+                                    .size(10.5)
+                                    .color(pl().success),
+                            );
+                        }
+                    }
+                    if self.debrid_cfg.enabled && !self.debrid_cfg.api_key.trim().is_empty() {
+                        ui.label(
+                            egui::RichText::new(format!("✦ {}", self.debrid_cfg.service.label()))
+                                .size(10.5)
+                                .color(egui::Color32::from_rgb(0x38, 0xbd, 0xf8)),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let q = if self.queue_running { "running" } else { "idle" };
-                        ui.label(egui::RichText::new(format!("Queue: {q}")).size(10.5).color(pl().dim));
+                        let (q_txt, q_col) = if self.queue_running {
+                            ("● Queue: running", pl().success)
+                        } else {
+                            ("○ Queue: idle", pl().dim)
+                        };
+                        ui.label(egui::RichText::new(q_txt).size(10.5).color(q_col));
                     });
                 });
             });
@@ -7913,22 +7973,51 @@ impl eframe::App for CraftApp {
                 if ids.is_empty() {
                     ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.add_space(40.0);
-                            ui.label(
-                                egui::RichText::new(MI_CLOUD_DL)
-                                    .font(crate::fonts::icon(48.0))
-                                    .color(pl().surface_lt),
-                            );
-                            ui.add_space(8.0);
-                            ui.label(
-                                egui::RichText::new("No downloads yet").size(14.0).color(pl().dim),
-                            );
-                            ui.label(
-                                egui::RichText::new("Click Add URL to start downloading.")
-                                    .size(12.0)
-                                    .color(pl().dim),
-                            );
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            ui.add_space(48.0);
+                            egui::Frame::new()
+                                .fill(pl().surface)
+                                .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
+                                .corner_radius(14.0)
+                                .inner_margin(egui::Margin::symmetric(32, 26))
+                                .show(ui, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        let (halo, _) = ui.allocate_exact_size(egui::vec2(58.0, 58.0), egui::Sense::hover());
+                                        ui.painter().circle_filled(halo.center(), 29.0, pl().surface_lt);
+                                        ui.painter().circle_stroke(halo.center(), 29.0, egui::Stroke::new(1.0_f32, pl().card_bd));
+                                        ui.painter().text(
+                                            halo.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            MI_CLOUD_DL,
+                                            crate::fonts::icon(28.0),
+                                            pl().txt,
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            egui::RichText::new("Ready for high-speed downloads")
+                                                .font(crate::fonts::semi(14.5))
+                                                .color(pl().txt),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new("Click Add URL or Video above, paste a link, or drop a .torrent file here.")
+                                                .size(11.5)
+                                                .color(pl().dim),
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.horizontal(|ui| {
+                                            for k in ["32× Segmented", "30+ Video Sites", "BitTorrent & Magnet", "Debrid & Remote"] {
+                                                egui::Frame::new()
+                                                    .fill(pl().bg)
+                                                    .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
+                                                    .corner_radius(99.0)
+                                                    .inner_margin(egui::Margin::symmetric(9, 3))
+                                                    .show(ui, |ui| {
+                                                        ui.label(egui::RichText::new(k).size(10.0).color(pl().dim));
+                                                    });
+                                            }
+                                        });
+                                    });
+                                });
                         });
                     });
                 } else {
