@@ -115,6 +115,8 @@ struct Settings {
     rss_feeds: Vec<crate::rss::RssFeed>,
     // Updates
     update_check_on: bool,
+    // Universal graphics mode: "auto" (integrated/low-power + WARP fallback) or "software" (CPU-only, 0% GPU)
+    render_mode: String,
 }
 
 impl Default for Settings {
@@ -175,6 +177,7 @@ impl Default for Settings {
             debrid: crate::debrid::DebridConfig::default(),
             rss_feeds: Vec::new(),
             update_check_on: true,
+            render_mode: "auto".to_string(),
         }
     }
 }
@@ -199,6 +202,7 @@ fn load() -> Settings {
     };
     str_in("theme", &mut s.theme);
     str_in("language", &mut s.language);
+    str_in("render_mode", &mut s.render_mode);
     str_in("save_dir", &mut s.save_dir);
     str_in("user_agent", &mut s.user_agent);
     str_in("proxy_url", &mut s.proxy_url);
@@ -392,6 +396,7 @@ fn save(s: &Settings) -> bool {
     };
     set(obj, "theme", s.theme.clone().into());
     set(obj, "language", s.language.clone().into());
+    set(obj, "render_mode", s.render_mode.clone().into());
     set(obj, "close_to_tray", s.close_to_tray.into());
     set(obj, "start_with_windows", s.start_with_windows.into());
     set(obj, "extract_auto", s.extract_auto.into());
@@ -694,7 +699,7 @@ pub fn run() -> eframe::Result<()> {
     }
     eframe::run_native(
         "Settings",
-        eframe::NativeOptions { viewport, ..Default::default() },
+        crate::gpu::native_options(viewport),
         Box::new(|cc| {
             crate::app::setup_fonts(cc);
             crate::app::apply_theme(&cc.egui_ctx, &crate::app::stored_theme());
@@ -1020,8 +1025,8 @@ fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), fg);
     let size = Vec2::new(
-        galley.size().x + 32.0,
-        (galley.size().y + 12.0).max(29.0),
+        galley.size().x + 28.0,
+        (galley.size().y + 10.0).max(28.0),
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1052,7 +1057,7 @@ fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     let p = ui.painter();
     p.rect(
         rect,
-        6.0,
+        5.0,
         bg,
         Stroke::new(1.0_f32, bd),
         StrokeKind::Inside,
@@ -1417,7 +1422,7 @@ fn theme_tile(
     let pad = 4.0;
     p.rect(
         rect,
-        8.0,
+        6.0,
         t.input,
         Stroke::new(
             1.0_f32,
@@ -1432,14 +1437,14 @@ fn theme_tile(
         StrokeKind::Inside,
     );
     if active {
-        p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, t.accent), StrokeKind::Inside);
+        p.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, t.accent), StrokeKind::Inside);
     }
     // Preview box (`.tp`): a dark base so a clipped corner never flashes white.
     let prev = Rect::from_min_size(
         egui::pos2(rect.min.x + pad, rect.min.y + pad),
         Vec2::new(w - pad * 2.0, (h - pad * 2.0 - 19.0).max(24.0)),
     );
-    p.rect_filled(prev, 5.0, Color32::from_rgb(0x0f, 0x17, 0x2a));
+    p.rect_filled(prev, 4.0, Color32::from_rgb(0x0f, 0x17, 0x2a));
     let inner = prev.shrink(1.0);
     match kind {
         TileKind::System => {
@@ -1481,7 +1486,7 @@ fn switch_row(ui: &mut Ui, salt: &str, on: &mut bool, label: &str, hint: &str) -
     let (label, hint) = (crate::i18n::t(label), crate::i18n::t(hint));
     let t = tok();
     let w = ui.available_width().max(120.0);
-    let sw = 34.0;
+    let sw = 32.0;
     let text_w = (w - sw - 14.0).max(80.0);
     let lg = ui
         .painter()
@@ -1489,11 +1494,11 @@ fn switch_row(ui: &mut Ui, salt: &str, on: &mut bool, label: &str, hint: &str) -
     let hg = ui
         .painter()
         .layout(hint.to_owned(), reg(9.5), t.muted, text_w);
-    let h = (lg.size().y + 3.0 + hg.size().y).max(26.0);
+    let h = (lg.size().y + 3.0 + hg.size().y).max(24.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let track = Rect::from_min_size(
-        egui::pos2(rect.max.x - sw, rect.center().y - 9.5),
-        Vec2::new(sw, 19.0),
+        egui::pos2(rect.max.x - sw, rect.center().y - 8.5),
+        Vec2::new(sw, 17.0),
     );
     let id = ui.id().with(("switch", salt));
     let resp = ui
@@ -1560,7 +1565,7 @@ fn card(
     egui::Frame::new()
         .fill(t.card)
         .stroke(Stroke::new(1.0_f32, t.border))
-        .corner_radius(9.0)
+        .corner_radius(6.0)
         .inner_margin(egui::Margin::ZERO)
         .outer_margin(egui::Margin {
             bottom: 6,
@@ -1575,8 +1580,8 @@ fn card(
                 p.rect_filled(
                     head,
                     egui::CornerRadius {
-                        nw: 9,
-                        ne: 9,
+                        nw: 6,
+                        ne: 6,
                         sw: 0,
                         se: 0,
                     },
@@ -1596,11 +1601,11 @@ fn card(
                         head.left() + 11.0 + tg.size().x + 6.0,
                         head.center().y - 6.5,
                     ),
-                    Vec2::new(bg.size().x + 12.0, 13.0),
+                    Vec2::new(bg.size().x + 10.0, 14.0),
                 );
                 p.rect(
                     chip,
-                    6.5,
+                    4.0,
                     t.input,
                     Stroke::new(1.0_f32, t.border),
                     StrokeKind::Inside,
@@ -1847,7 +1852,7 @@ fn segmented(ui: &mut Ui, salt: &str, options: &[&str], current: &mut String) ->
     let p = ui.painter();
     p.rect(
         rect,
-        8.0,
+        5.0,
         t.input,
         Stroke::new(1.0_f32, t.border),
         StrokeKind::Inside,
@@ -1865,18 +1870,18 @@ fn segmented(ui: &mut Ui, salt: &str, options: &[&str], current: &mut String) ->
         let active = current == o;
         if active {
             if ui.visuals().dark_mode {
-                p.rect_filled(seg, 6.0, Color32::from_rgb(0x22, 0x22, 0x22));
+                p.rect_filled(seg, 4.0, Color32::from_rgb(0x22, 0x22, 0x22));
                 p.rect_stroke(
                     seg,
-                    6.0,
+                    4.0,
                     Stroke::new(1.0_f32, Color32::from_rgb(0x44, 0x44, 0x44)),
                     StrokeKind::Inside,
                 );
             } else {
-                p.rect_filled(seg, 6.0, t.accent);
+                p.rect_filled(seg, 4.0, t.accent);
             }
         } else if resp.hovered() {
-            p.rect_filled(seg, 6.0, wash(t.text, 10));
+            p.rect_filled(seg, 4.0, wash(t.text, 10));
         }
         let fg = if active {
             Color32::WHITE
@@ -1973,18 +1978,18 @@ fn rail_item(ui: &mut Ui, glyph: &str, label: &str, active: bool) -> bool {
     if active {
         p.rect(
             rect,
-            7.0,
-            wash(t.accent, 22),
-            Stroke::new(1.0_f32, wash(t.accent, 48)),
+            5.0,
+            wash(t.accent, 20),
+            Stroke::new(1.0_f32, wash(t.accent, 42)),
             StrokeKind::Inside,
         );
         let pill = Rect::from_min_max(
-            egui::pos2(rect.left() + 2.0, rect.top() + 7.0),
-            egui::pos2(rect.left() + 4.5, rect.bottom() - 7.0),
+            egui::pos2(rect.left() + 1.5, rect.top() + 7.0),
+            egui::pos2(rect.left() + 3.5, rect.bottom() - 7.0),
         );
-        p.rect_filled(pill, 1.5, t.accent);
+        p.rect_filled(pill, 1.0, t.accent);
     } else if resp.hovered() {
-        p.rect_filled(rect, 7.0, t.hover);
+        p.rect_filled(rect, 5.0, t.hover);
     }
     let col = if active {
         t.text
@@ -2599,6 +2604,26 @@ impl SettingsApp {
             self.s.theme = k;
         }
 
+        // ---- Graphics & Compatibility (works on all PCs, with or without a GPU) ----
+        let mut open_gfx = true;
+        let mut sw_mode = self.s.render_mode.eq_ignore_ascii_case("software");
+        card(
+            ui,
+            "Graphics & Compatibility",
+            Some(if sw_mode { "CPU Software" } else { "Low-Power Auto" }),
+            &mut open_gfx,
+            |ui| {
+                switch_row(
+                    ui,
+                    "render_mode_sw",
+                    &mut sw_mode,
+                    "CPU Software Rendering (0% GPU — Old / No-GPU PCs)",
+                    "Runs entirely on CPU with zero graphics card usage. When off, CX Downloader automatically uses your integrated GPU (keeping discrete NVIDIA/AMD GPUs idle) and falls back to CPU software rendering on PCs without a GPU. Takes effect after restart.",
+                );
+            },
+        );
+        self.s.render_mode = if sw_mode { "software".to_string() } else { "auto".to_string() };
+
         // ---- Language: one lang/<code>.json per language ----
         let mut open_lang = true;
         let langs = crate::i18n::available();
@@ -2652,10 +2677,10 @@ impl SettingsApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if is_reg {
-                        txt(ui, "\u{e86c}", reg(11.0), pl().success); // check_circle
+                        txt(ui, "\u{e86c}", crate::fonts::icon(12.0), pl().success); // check_circle
                         txt(ui, "Active in Windows Startup (HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run)", reg(10.0), pl().dim);
                     } else {
-                        txt(ui, "\u{e000}", reg(11.0), pl().dim); // radio_button_unchecked
+                        txt(ui, "\u{e836}", crate::fonts::icon(12.0), pl().dim); // radio_button_unchecked
                         txt(ui, "Disabled in Windows Startup", reg(10.0), pl().dim);
                     }
                 });

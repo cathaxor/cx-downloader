@@ -19,6 +19,7 @@ pub static NvOptimusEnablement: u32 = 0x00000000;
 #[used]
 pub static AmdPowerXpressRequestHighPerformance: i32 = 0;
 
+mod gpu;
 mod winreg;
 
 const FONT_ICONS: &str = "icons";
@@ -132,14 +133,14 @@ impl Default for InstallerApp {
 fn primary_btn(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
     let btn = egui::Button::new(
         egui::RichText::new(label)
-            .size(13.0)
+            .size(12.5)
             .strong()
             .color(egui::Color32::from_rgb(9, 11, 16)),
     )
     .fill(egui::Color32::from_rgb(242, 244, 248))
     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::WHITE))
-    .corner_radius(8.0)
-    .min_size(egui::vec2(min_w, 34.0));
+    .corner_radius(5.0)
+    .min_size(egui::vec2(min_w, 32.0));
     ui.add(btn)
 }
 
@@ -150,9 +151,9 @@ fn secondary_btn(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
             .color(egui::Color32::from_rgb(215, 220, 230)),
     )
     .fill(egui::Color32::from_rgb(22, 24, 32))
-    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(48, 52, 66)))
-    .corner_radius(8.0)
-    .min_size(egui::vec2(min_w, 34.0));
+    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(52, 56, 70)))
+    .corner_radius(5.0)
+    .min_size(egui::vec2(min_w, 32.0));
     ui.add(btn)
 }
 
@@ -201,7 +202,7 @@ impl eframe::App for InstallerApp {
                                 egui::Frame::NONE
                                     .fill(egui::Color32::from_rgb(22, 24, 32))
                                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(46, 50, 64)))
-                                    .corner_radius(99.0)
+                                    .corner_radius(4.0)
                                     .inner_margin(egui::Margin::symmetric(8, 2))
                                     .show(ui, |ui| {
                                         ui.label(
@@ -254,7 +255,7 @@ impl InstallerApp {
             egui::Frame::NONE
                 .fill(egui::Color32::from_rgb(18, 18, 22))
                 .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(40, 40, 48)))
-                .corner_radius(10.0)
+                .corner_radius(6.0)
                 .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     ui.set_width(476.0);
@@ -366,8 +367,10 @@ impl InstallerApp {
         }
 
         if self.progress < 0.95 {
-            self.progress += 0.05;
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            self.progress += 0.06;
+        }
+        if !self.install_done.load(Ordering::SeqCst) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
 
         if self.install_done.load(Ordering::SeqCst) {
@@ -414,16 +417,47 @@ impl InstallerApp {
 
     fn render_error(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(30.0);
-            ui.label(egui::RichText::new("Installation Encountered an Error").size(18.0).color(egui::Color32::from_rgb(239, 68, 68)));
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new(&self.error_message).size(12.0));
+            ui.add_space(26.0);
+            ui.label(
+                egui::RichText::new("Installation Encountered an Error")
+                    .size(18.0)
+                    .strong()
+                    .color(egui::Color32::from_rgb(239, 68, 68)),
+            );
+            ui.add_space(12.0);
+            egui::Frame::NONE
+                .fill(egui::Color32::from_rgb(24, 16, 18))
+                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(76, 34, 38)))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(476.0);
+                    ui.label(
+                        egui::RichText::new(&self.error_message)
+                            .size(12.0)
+                            .color(egui::Color32::from_rgb(235, 220, 222)),
+                    );
+                });
         });
 
-        ui.add_space(30.0);
-        if ui.button("Close").clicked() {
-            std::process::exit(1);
-        }
+        ui.add_space(28.0);
+        ui.horizontal(|ui| {
+            if secondary_btn(ui, "Close", 96.0).clicked() {
+                std::process::exit(1);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primary_btn(ui, "Retry", 110.0).clicked() {
+                    self.error_message.clear();
+                    self.progress = 0.0;
+                    self.install_done.store(false, Ordering::SeqCst);
+                    if let Ok(mut lock) = self.install_error.lock() {
+                        *lock = None;
+                    }
+                    self.install_started = false;
+                    self.step = Step::Installing;
+                }
+            });
+        });
     }
 
     fn render_uninstall_confirm(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -446,7 +480,7 @@ impl InstallerApp {
             egui::Frame::NONE
                 .fill(egui::Color32::from_rgb(18, 18, 22))
                 .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(40, 40, 48)))
-                .corner_radius(10.0)
+                .corner_radius(6.0)
                 .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     ui.set_width(476.0);
@@ -610,6 +644,55 @@ fn find_source_exe(curr_dir: &Path) -> Option<PathBuf> {
     cwd_rel.is_file().then_some(cwd_rel)
 }
 
+/// Gracefully close any running `cx-downloader.exe` instances before upgrading
+/// so overwriting the binary never hits Windows `os error 32` (sharing violation).
+#[cfg(windows)]
+fn close_running_app_instances() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // 1. Polite close first so queue/settings flush cleanly if a window is open.
+    let _ = std::process::Command::new("taskkill")
+        .args(["/IM", "cx-downloader.exe", "/T"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    // 2. Force-close any remaining tray / background / native-host instances.
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/IM", "cx-downloader.exe", "/T"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+}
+
+/// Safely replace a target binary: if Windows still holds a handle on an existing
+/// file (e.g. antivirus scan or stubborn handle), rename it aside to `.dcold`
+/// (which Windows allows even on a running image) before writing the new file.
+fn safe_replace_file(dest: &Path, src: Option<&Path>, embedded: &[u8]) -> anyhow::Result<()> {
+    let old = PathBuf::from(format!("{}.dcold", dest.display()));
+    let _ = std::fs::remove_file(&old);
+    let write_direct = || -> std::io::Result<()> {
+        if let Some(s) = src {
+            std::fs::copy(s, dest).map(|_| ())
+        } else {
+            std::fs::write(dest, embedded)
+        }
+    };
+    if let Err(first_err) = write_direct() {
+        if dest.exists() {
+            // Rename locked binary aside and retry once.
+            std::fs::rename(dest, &old).map_err(|_| first_err)?;
+            if let Err(e) = write_direct() {
+                let _ = std::fs::rename(&old, dest);
+                return Err(e.into());
+            }
+            let _ = std::fs::remove_file(&old);
+        } else {
+            return Err(first_err.into());
+        }
+    }
+    Ok(())
+}
+
 /// Executes all disk copying, registry entries, and shortcuts.
 fn perform_installation(
     target: &Path,
@@ -625,12 +708,18 @@ fn perform_installation(
     let curr_dir = curr_exe.parent().unwrap_or(Path::new("."));
     let installed_exe = target.join("cx-downloader.exe");
 
+    // Auto-close any running CX Downloader instance before replacing binaries.
+    #[cfg(windows)]
+    if installed_exe.exists() {
+        close_running_app_instances();
+    }
+
     if let Some(src_exe) = find_source_exe(curr_dir) {
         if src_exe != installed_exe {
-            std::fs::copy(&src_exe, &installed_exe)?;
+            safe_replace_file(&installed_exe, Some(&src_exe), &[])?;
         }
     } else if !EMBEDDED_EXE.is_empty() {
-        std::fs::write(&installed_exe, EMBEDDED_EXE)?;
+        safe_replace_file(&installed_exe, None, EMBEDDED_EXE)?;
     } else {
         anyhow::bail!(
             "Could not find cx-downloader.exe alongside the installer or inside the setup package."
@@ -1119,10 +1208,7 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
 
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
+    let options = gpu::native_options(viewport);
 
     eframe::run_native(
         title,

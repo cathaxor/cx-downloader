@@ -15,7 +15,7 @@ type PlatformTray = ();
 // ---------- theme ----------
 /// Unified geometry: every card, modal, field, and button across ALL
 /// windows (main, Add-download dialog, progress) uses this radius.
-pub const RADIUS: f32 = 10.0;
+pub const RADIUS: f32 = 6.0;
 
 /// Unified title bar height (`main_window_titlebar.html` `.title-bar`).
 pub const TB_H: f32 = 46.0;
@@ -579,12 +579,12 @@ fn cat_color(cat: &str) -> egui::Color32 {
     }
 }
 
-/// Standard modal dialog frame (restrained glass card, 1px border, rounded with soft drop shadow).
+/// Standard modal dialog frame (crisp glass card, 1px border, subtle elevation).
 fn modal_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(pl().glass_surface)
         .stroke(egui::Stroke::new(1.0_f32, pl().glass_bd))
-        .corner_radius(12.0)
+        .corner_radius(7.0)
         .inner_margin(egui::Margin::same(16))
         .shadow(egui::Shadow {
             offset: [0, 8],
@@ -711,30 +711,24 @@ fn side_nav_row(
     if selected {
         p.rect(
             hl,
-            6.0,
+            4.0,
             pl().glass_hover,
             egui::Stroke::new(1.0_f32, pl().glass_bd),
             egui::StrokeKind::Inside,
         );
-        // Sleek specular accent bar on active nav item
+        // Crisp 2px vertical accent indicator on active nav item
         p.rect_filled(
             egui::Rect::from_min_max(
                 egui::pos2(hl.min.x + 1.0, hl.min.y + 4.0),
-                egui::pos2(hl.min.x + 3.5, hl.max.y - 4.0),
+                egui::pos2(hl.min.x + 3.0, hl.max.y - 4.0),
             ),
-            1.5,
-            egui::Color32::WHITE,
+            1.0,
+            pl().txt,
         );
     } else if man.hover(&rect) {
-        p.rect_filled(hl, 6.0, pl().hover_bg);
-        p.rect_stroke(
-            hl,
-            6.0,
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
-            egui::StrokeKind::Inside,
-        );
+        p.rect_filled(hl, 4.0, pl().hover_bg);
     }
-    let fg = if selected { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xcc, 0xcc, 0xcc) };
+    let fg = if selected { pl().txt } else { pl().dim.gamma_multiply(1.18) };
     if dot {
         p.circle_filled(
             egui::pos2(rect.min.x + 15.0, rect.center().y),
@@ -743,7 +737,7 @@ fn side_nav_row(
         );
     } else {
         let _ = icon;
-        line_icon(p, egui::pos2(rect.min.x + 15.0, rect.center().y), 15.0, key, fg);
+        line_icon(p, egui::pos2(rect.min.x + 15.0, rect.center().y), 14.5, key, fg);
     }
     p.text(
         egui::pos2(rect.min.x + 30.0, rect.center().y),
@@ -753,13 +747,12 @@ fn side_nav_row(
         fg,
     );
     if let Some(n) = count {
-        // A plain number, accent on the open filter (no badge).
         p.text(
             egui::pos2(rect.max.x - 10.0, rect.center().y),
             egui::Align2::RIGHT_CENTER,
             n.to_string(),
             egui::FontId::proportional(10.5),
-            if selected { egui::Color32::WHITE } else { pl().dim },
+            if selected { pl().txt } else { pl().dim },
         );
     }
     rect
@@ -807,57 +800,40 @@ fn icon_btn(ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
     .on_hover_text(tip)
 }
 
-/// A status in two lines that fit the row: the text, and a sleek capsule
-/// progress bar with subtle top specular highlight.
+/// A status in two lines that fit the row: the text, and a crisp flat
+/// progress bar underneath.
 fn status_bar_at(p: &egui::Painter, rect: egui::Rect, text: &str, frac: f32, color: egui::Color32) {
     let x0 = rect.min.x + 10.0;
     let x1 = (rect.max.x - 14.0).max(x0 + 20.0);
     let font = egui::FontId::proportional(10.5);
-    // "62% Downloading" in a narrow column: the percentage alone reads
-    // better than a word cut in half.
     let full = p.layout_no_wrap(text.to_string(), font.clone(), color).size().x;
     let short = text.split_whitespace().next().unwrap_or(text);
     let text = if full > x1 - x0 && short.ends_with('%') { short } else { text };
     let shown = truncate_to_width(p, text, font.clone(), color, x1 - x0);
     p.text(egui::pos2(x0, rect.center().y - 6.0), egui::Align2::LEFT_CENTER, shown, font, color);
-    let bar = egui::Rect::from_min_max(egui::pos2(x0, rect.center().y + 5.5), egui::pos2(x1, rect.center().y + 10.5));
-    p.rect(
-        bar,
-        2.5,
-        pl().track,
-        egui::Stroke::new(0.75_f32, pl().bar_bd),
-        egui::StrokeKind::Inside,
-    );
-    let fw = (bar.width() * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { 5.0 } else { 0.0 });
+    let bar = egui::Rect::from_min_max(egui::pos2(x0, rect.center().y + 5.5), egui::pos2(x1, rect.center().y + 9.5));
+    p.rect_filled(bar, 2.0, pl().track);
+    let fw = (bar.width() * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { 4.0 } else { 0.0 });
     if fw > 0.0 {
         let fill_rect = egui::Rect::from_min_size(bar.min, egui::vec2(fw, bar.height()));
-        p.rect_filled(fill_rect, 2.5, color);
-        if fw > 6.0 {
-            let shine = egui::Rect::from_min_size(
-                egui::pos2(fill_rect.min.x + 2.0, fill_rect.min.y + 0.75),
-                egui::vec2(fw - 4.0, 1.25),
-            );
-            p.rect_filled(shine, 0.75, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 65));
-        }
+        p.rect_filled(fill_rect, 2.0, color);
     }
 }
 
-/// A status as a sleek translucent pill badge with a glowing status dot.
+/// Crisp, restrained inline status indicator (sharp 3px dot + clean label,
+/// subtle 4px micro-tag — zero bloated pill bubbles).
 fn status_dot_at(p: &egui::Painter, rect: egui::Rect, text: &str, color: egui::Color32) {
     let font = egui::FontId::proportional(10.5);
-    let shown = truncate_to_width(p, text, font.clone(), color, (rect.width() - 34.0).max(12.0));
+    let shown = truncate_to_width(p, text, font.clone(), color, (rect.width() - 28.0).max(12.0));
     let tw = p.layout_no_wrap(shown.clone(), font.clone(), color).size().x;
-    let pw = (tw + 28.0).min(rect.width() - 8.0).max(26.0);
-    let ph = 21.0;
+    let pw = (tw + 22.0).min(rect.width() - 8.0).max(24.0);
+    let ph = 20.0;
     let pr = egui::Rect::from_center_size(rect.center(), egui::vec2(pw, ph));
-    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 22);
-    let bd = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 64);
-    p.rect(pr, ph / 2.0, bg, egui::Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
-    let x0 = pr.min.x + 11.0;
-    let dot_c = egui::pos2(x0, pr.center().y);
-    p.circle_filled(dot_c, 4.5, egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 52));
-    p.circle_filled(dot_c, 2.5, color);
-    p.text(egui::pos2(x0 + 8.0, pr.center().y), egui::Align2::LEFT_CENTER, shown, font, color);
+    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 16);
+    p.rect_filled(pr, 4.0, bg);
+    let x0 = pr.min.x + 8.5;
+    p.circle_filled(egui::pos2(x0, pr.center().y), 2.5, color);
+    p.text(egui::pos2(x0 + 7.0, pr.center().y), egui::Align2::LEFT_CENTER, shown, font, color);
 }
 
 /// Small rounded status badge, painted into an explicit rect (no cursor use).
@@ -879,8 +855,8 @@ fn status_pill_at(p: &egui::Painter, rect: egui::Rect, text: &str, color: egui::
         egui::pos2(cx - pw / 2.0, rect.center().y - h / 2.0),
         egui::vec2(pw, h),
     );
-    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 36);
-    p.rect_filled(pr, pr.height() / 2.0, bg);
+    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 24);
+    p.rect_filled(pr, 4.0, bg);
     p.galley(
         egui::pos2(
             pr.center().x - galley.size().x / 2.0,
@@ -1117,10 +1093,10 @@ fn mbutton(
         } else {
             egui::Color32::from_rgb(0x2a, 0x30, 0x40)
         };
-        p.rect_filled(rect, 8.0, fill);
+        p.rect_filled(rect, 5.0, fill);
         p.rect_stroke(
             rect,
-            8.0,
+            5.0,
             egui::Stroke::new(1.0_f32, stroke_color),
             egui::StrokeKind::Inside,
         );
@@ -1136,10 +1112,10 @@ fn mbutton(
         } else {
             pl().modal_bd
         };
-        p.rect_filled(rect, 8.0, fill);
+        p.rect_filled(rect, 5.0, fill);
         p.rect_stroke(
             rect,
-            8.0,
+            5.0,
             egui::Stroke::new(1.0_f32, stroke_color),
             egui::StrokeKind::Inside,
         );
@@ -1669,21 +1645,20 @@ fn cell_text_center(p: &egui::Painter, rect: egui::Rect, text: &str, size: f32, 
 
 /// A column header as icon + title, the pair centred in the cell; the
 /// icon is dropped when the column is too narrow for both.
-fn header_icon_text(p: &egui::Painter, rect: egui::Rect, icon: &str, text: &str, color: egui::Color32) {
+fn header_icon_text(p: &egui::Painter, rect: egui::Rect, icon_key: &str, text: &str, color: egui::Color32) {
     const GAP: f32 = 5.0;
+    const IW: f32 = 12.0;
     let font = egui::FontId::proportional(9.5);
-    let icon_font = crate::fonts::icon(12.5);
-    let iw = p.layout_no_wrap(icon.to_string(), icon_font.clone(), color).size().x;
     let avail = (rect.width() - 12.0).max(12.0);
     let tw = p.layout_no_wrap(text.to_string(), font.clone(), color).size().x;
-    if iw + GAP + tw > avail {
+    if IW + GAP + tw > avail {
         let shown = truncate_to_width(p, text, font.clone(), color, avail);
         crate::shaped::draw(p, rect.center(), egui::Align2::CENTER_CENTER, &shown, font, color);
         return;
     }
-    let x0 = rect.center().x - (iw + GAP + tw) / 2.0;
-    p.text(egui::pos2(x0, rect.center().y), egui::Align2::LEFT_CENTER, icon, icon_font, color);
-    crate::shaped::draw(p, egui::pos2(x0 + iw + GAP, rect.center().y), egui::Align2::LEFT_CENTER, text, font, color);
+    let x0 = rect.center().x - (IW + GAP + tw) / 2.0;
+    line_icon(p, egui::pos2(x0 + IW * 0.5, rect.center().y), IW, icon_key, color);
+    crate::shaped::draw(p, egui::pos2(x0 + IW + GAP, rect.center().y), egui::Align2::LEFT_CENTER, text, font, color);
 }
 
 /// Truncate `text` with an ellipsis so it fits `max_w` (painter-measured).
@@ -1806,6 +1781,81 @@ pub(crate) fn line_icon(p: &egui::Painter, center: egui::Pos2, size: f32, key: &
             circle(8.0, 8.0, 6.2);
             line(&[(8.0, 4.8), (8.0, 8.0), (10.4, 9.6)]);
         }
+        // ---- Crisp Lucide-style toolbar & column header vector icons ----
+        "tool_add" => {
+            line(&[(8.0, 3.0), (8.0, 13.0)]);
+            line(&[(3.0, 8.0), (13.0, 8.0)]);
+        }
+        "tool_resume" => {
+            closed(&[(5.0, 3.2), (12.8, 8.0), (5.0, 12.8)]);
+        }
+        "tool_pause" => {
+            rrect(4.0, 3.2, 6.8, 12.8, 0.8);
+            rrect(9.2, 3.2, 12.0, 12.8, 0.8);
+        }
+        "tool_stop_all" => {
+            circle(8.0, 8.0, 6.2);
+            rrect(5.6, 5.6, 10.4, 10.4, 0.8);
+        }
+        "tool_delete" => {
+            line(&[(2.8, 4.5), (13.2, 4.5)]);
+            line(&[(6.0, 4.5), (6.0, 2.8), (10.0, 2.8), (10.0, 4.5)]);
+            line(&[(4.2, 4.5), (4.8, 13.2), (11.2, 13.2), (11.8, 4.5)]);
+            line(&[(6.8, 7.0), (6.8, 10.8)]);
+            line(&[(9.2, 7.0), (9.2, 10.8)]);
+        }
+        "tool_video" => {
+            rrect(2.0, 3.0, 14.0, 13.0, 1.8);
+            closed(&[(6.6, 5.6), (10.8, 8.0), (6.6, 10.4)]);
+        }
+        "tool_queues" => {
+            line(&[(2.8, 4.0), (13.2, 4.0)]);
+            line(&[(2.8, 8.0), (13.2, 8.0)]);
+            line(&[(2.8, 12.0), (9.2, 12.0)]);
+            line(&[(11.2, 10.2), (13.6, 12.0), (11.2, 13.8)]);
+        }
+        "tool_grabber" => {
+            circle(8.0, 8.0, 6.2);
+            line(&[(1.8, 8.0), (14.2, 8.0)]);
+            line(&[(8.0, 1.8), (8.0, 14.2)]);
+            line(&[(5.5, 2.3), (4.5, 8.0), (5.5, 13.7)]);
+            line(&[(10.5, 2.3), (11.5, 8.0), (10.5, 13.7)]);
+        }
+        "tool_settings" => {
+            line(&[(2.5, 4.2), (13.5, 4.2)]);
+            circle(10.5, 4.2, 1.5);
+            line(&[(2.5, 8.0), (13.5, 8.0)]);
+            circle(5.5, 8.0, 1.5);
+            line(&[(2.5, 11.8), (13.5, 11.8)]);
+            circle(9.5, 11.8, 1.5);
+        }
+        "tool_search" => {
+            circle(7.0, 7.0, 4.5);
+            line(&[(10.4, 10.4), (13.8, 13.8)]);
+        }
+        "col_size" => {
+            rrect(2.5, 3.0, 13.5, 7.0, 1.2);
+            rrect(2.5, 9.0, 13.5, 13.0, 1.2);
+            line(&[(10.8, 5.0), (11.6, 5.0)]);
+            line(&[(10.8, 11.0), (11.6, 11.0)]);
+        }
+        "col_status" => {
+            circle(8.0, 8.0, 5.8);
+            line(&[(5.4, 8.2), (7.2, 10.0), (10.8, 6.2)]);
+        }
+        "col_speed" => {
+            line(&[(9.2, 2.0), (4.2, 8.6), (8.0, 8.6), (6.8, 14.0), (11.8, 7.4), (8.0, 7.4)]);
+        }
+        "col_eta" => {
+            circle(8.0, 8.0, 5.8);
+            line(&[(8.0, 4.8), (8.0, 8.0), (10.6, 9.4)]);
+        }
+        "col_date" => {
+            rrect(2.4, 3.6, 13.6, 13.4, 1.5);
+            line(&[(2.4, 6.8), (13.6, 6.8)]);
+            line(&[(5.4, 2.0), (5.4, 4.4)]);
+            line(&[(10.6, 2.0), (10.6, 4.4)]);
+        }
         _ => page(),
     }
 }
@@ -1871,13 +1921,13 @@ fn name_cell(p: &egui::Painter, rect: egui::Rect, icon: &str, fname: &str, cat: 
     let tint = cat_tint(cat);
     let badge = egui::Rect::from_center_size(
         egui::pos2(rect.min.x + 19.0, rect.center().y),
-        egui::vec2(24.0, 24.0),
+        egui::vec2(23.0, 23.0),
     );
     p.rect(
         badge,
-        6.0,
-        egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 20),
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 42)),
+        4.0,
+        egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 18),
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 36)),
         egui::StrokeKind::Inside,
     );
     line_icon(p, badge.center(), 14.0, cat, tint);
@@ -1930,7 +1980,7 @@ fn dragged_width(col: SortCol, start_w: f32, dx: f32) -> f32 {
 }
 
 /// Uniform toolbar metrics: every action button shares one height.
-const TOOL_H: f32 = 32.0;
+const TOOL_H: f32 = 30.0;
 /// Gap between toolbar buttons (`.toolbar { gap: 4px }`).
 const TOOL_GAP: f32 = 4.0;
 
@@ -1965,33 +2015,27 @@ fn tool_button(
     let hov = enabled && man.hover(&rect);
     let p = ui.painter();
     if hov {
-        p.rect_filled(rect, 8.0, pl().glass_hover);
+        p.rect_filled(rect, 5.0, pl().glass_hover);
         p.rect_stroke(
             rect,
-            8.0,
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+            5.0,
+            egui::Stroke::new(1.0_f32, pl().card_bd),
             egui::StrokeKind::Inside,
         );
     }
     let c = if !enabled {
-        pl().dim.gamma_multiply(0.6)
+        pl().dim.gamma_multiply(0.55)
     } else if hov {
         pl().txt
     } else {
-        pl().txt.gamma_multiply(0.75)
+        pl().txt.gamma_multiply(0.78)
     };
     if label.is_empty() {
-        p.text(rect.center(), egui::Align2::CENTER_CENTER, icon.to_string(), crate::fonts::icon(17.0), c);
+        line_icon(p, rect.center(), 15.0, icon, c);
     } else {
+        line_icon(p, egui::pos2(rect.min.x + 17.0, rect.center().y), 14.5, icon, c);
         p.text(
-            egui::pos2(rect.min.x + 18.0, rect.center().y),
-            egui::Align2::CENTER_CENTER,
-            icon.to_string(),
-            crate::fonts::icon(16.0),
-            c,
-        );
-        p.text(
-            egui::pos2(rect.min.x + 33.0, rect.center().y),
+            egui::pos2(rect.min.x + 31.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label.to_string(),
             font,
@@ -2036,15 +2080,15 @@ fn add_url_button(ui: &mut egui::Ui, man: &ManState, hot: bool) -> egui::Rect {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(70));
         }
         p.rect_stroke(
-            rect.expand(2.5),
-            10.0,
-            egui::Stroke::new(2.0_f32, pl().primary.gamma_multiply(0.25 + 0.45 * pulse)),
+            rect.expand(2.0),
+            6.0,
+            egui::Stroke::new(1.8_f32, pl().primary.gamma_multiply(0.25 + 0.45 * pulse)),
             egui::StrokeKind::Outside,
         );
     } else {
         ui.ctx().data_mut(|d| d.remove::<f64>(egui::Id::new("add_url_hot_since")));
     }
-    // High-contrast monochrome hero button (crisp white pill in dark mode, obsidian in light mode)
+    // Crisp high-contrast monochrome primary CTA (sharp 5px desktop radius)
     let dark = pl().txt.r() > 128;
     let fill = if dark {
         if hov { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xee, 0xf2, 0xf6) }
@@ -2058,24 +2102,18 @@ fn add_url_button(ui: &mut egui::Ui, man: &ManState, hot: bool) -> egui::Rect {
     } else {
         egui::Color32::from_rgb(0x26, 0x2b, 0x38)
     };
-    p.rect(rect, 8.0, fill, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    p.rect(rect, 5.0, fill, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     let c = if dark {
         egui::Color32::from_rgb(0x09, 0x0b, 0x10)
     } else {
         egui::Color32::WHITE
     };
+    line_icon(p, egui::pos2(rect.min.x + 19.0, rect.center().y), 14.0, "tool_add", c);
     p.text(
-        egui::pos2(rect.min.x + 20.0, rect.center().y),
-        egui::Align2::CENTER_CENTER,
-        MI_ADD.to_string(),
-        crate::fonts::icon(17.0),
-        c,
-    );
-    p.text(
-        egui::pos2(rect.min.x + 35.0, rect.center().y),
+        egui::pos2(rect.min.x + 33.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        font,
+        crate::fonts::semi(12.0),
         c,
     );
     if hov {
@@ -2161,14 +2199,14 @@ impl SortCol {
             _ => None,
         }
     }
-    /// The header icon of the centred columns.
+    /// Crisp vector icon key for centred table headers.
     fn icon(&self) -> Option<&'static str> {
         match self {
-            SortCol::Size => Some("\u{e623}"),   // sd_storage
-            SortCol::Status => Some("\u{e917}"), // donut_large
-            SortCol::Speed => Some("\u{e9e4}"),  // speed
-            SortCol::Eta => Some("\u{e8b5}"),    // schedule
-            SortCol::Date => Some("\u{e935}"),   // calendar_today
+            SortCol::Size => Some("col_size"),
+            SortCol::Status => Some("col_status"),
+            SortCol::Speed => Some("col_speed"),
+            SortCol::Eta => Some("col_eta"),
+            SortCol::Date => Some("col_date"),
             SortCol::Name => None,
         }
     }
@@ -4430,7 +4468,7 @@ impl CraftApp {
         }
 
         if self.video_analyzing {
-            ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
 
         let mut open = self.show_video_dialog;
@@ -7255,11 +7293,11 @@ impl eframe::App for CraftApp {
         // four times a second - enough for the speed column. Input repaints
         // at once anyway.
         let tick_ms = if crate::tray::is_parked() {
-            if self.tasks.is_empty() { 2000 } else { 1000 }
+            if self.tasks.is_empty() { 3000 } else { 1000 }
         } else if self.tasks.is_empty() {
-            1000
+            2000
         } else {
-            200
+            250
         };
         ctx.request_repaint_after(std::time::Duration::from_millis(tick_ms));
 
@@ -7617,34 +7655,25 @@ impl eframe::App for CraftApp {
                     ui.memory_mut(|m| m.surrender_focus(search_id));
                 }
                 let pill = egui::Rect::from_min_size(
-                    egui::pos2(right - w, cy - 14.0),
-                    egui::vec2(w, 28.0),
+                    egui::pos2(right - w, cy - 13.0),
+                    egui::vec2(w, 26.0),
                 );
-                if focused {
-                    // 3 px accent glow, where the concept uses box-shadow.
-                    p.rect_stroke(
-                        pill.expand(1.5),
-                        16.0,
-                        egui::Stroke::new(3.0_f32, wash(pl().primary, 34)),
-                        egui::StrokeKind::Middle,
-                    );
-                }
                 p.rect(
                     pill,
-                    14.0,
-                    wash(pl().txt, if focused { 13 } else if hov { 16 } else { 10 }),
+                    5.0,
+                    wash(pl().txt, if focused { 14 } else if hov { 16 } else { 9 }),
                     egui::Stroke::new(
                         1.0_f32,
-                        if focused { pl().primary } else { egui::Color32::TRANSPARENT },
+                        if focused { pl().primary } else { pl().card_bd },
                     ),
                     egui::StrokeKind::Inside,
                 );
-                p.text(
-                    egui::pos2(pill.left() + 14.0 + 3.5 * t, cy),
-                    egui::Align2::CENTER_CENTER,
-                    MI_SEARCH.to_string(),
-                    crate::fonts::icon(if t > 0.5 { 11.0 } else { 14.0 }),
-                    if hov { pl().txt } else { pl().dim },
+                line_icon(
+                    &p,
+                    egui::pos2(pill.left() + 14.0 + 1.5 * t, cy),
+                    13.0,
+                    "tool_search",
+                    if hov || focused { pl().txt } else { pl().dim },
                 );
                 if t > 0.35 {
                     let inner = egui::Rect::from_min_max(
@@ -7970,13 +7999,13 @@ impl eframe::App for CraftApp {
                 // Manual routing: paint (+record hit); process_hits acts.
                 let n_checked = self.selected_ids().len();
                 let mut tools: Vec<(ToolId, &str, &str, bool, &str)> = Vec::new();
-                tools.push((ToolId::ResumeSel, MI_PLAY_CIRCLE, crate::i18n::t("Resume"), true, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
-                tools.push((ToolId::StopSel, MI_PAUSE_CIRCLE, crate::i18n::t("Stop"), true, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
-                tools.push((ToolId::StopAll, MI_STOP_CIRCLE, crate::i18n::t("Stop All"), true, crate::i18n::t("Pause every active download now")));
-                tools.push((ToolId::Delete, MI_DELETE, crate::i18n::t("Delete"), n_checked > 0, crate::i18n::t("Remove the checked rows from the list")));
-                tools.push((ToolId::VideoDl, MI_SLIDESHOW, crate::i18n::t("Video"), true, crate::i18n::t("Download YouTube & Instagram videos, Shorts, and Reels")));
-                tools.push((ToolId::Queues, MI_REORDER, crate::i18n::t("Queues"), true, crate::i18n::t("Queues: start, stop, schedule (also in Tasks)")));
-                tools.push((ToolId::Grabber, MI_PUBLIC, crate::i18n::t("Grabber"), true, crate::i18n::t("Collect file links from a web page")));
+                tools.push((ToolId::ResumeSel, "tool_resume", crate::i18n::t("Resume"), true, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
+                tools.push((ToolId::StopSel, "tool_pause", crate::i18n::t("Pause"), true, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
+                tools.push((ToolId::StopAll, "tool_stop_all", crate::i18n::t("Stop All"), true, crate::i18n::t("Pause every active download now")));
+                tools.push((ToolId::Delete, "tool_delete", crate::i18n::t("Delete"), n_checked > 0, crate::i18n::t("Remove the checked rows from the list")));
+                tools.push((ToolId::VideoDl, "tool_video", crate::i18n::t("Video"), true, crate::i18n::t("Download YouTube & Instagram videos, Shorts, and Reels")));
+                tools.push((ToolId::Queues, "tool_queues", crate::i18n::t("Queues"), true, crate::i18n::t("Queues: start, stop, schedule (also in Tasks)")));
+                tools.push((ToolId::Grabber, "tool_grabber", crate::i18n::t("Grabber"), true, crate::i18n::t("Collect file links from a web page")));
                 ui.add_space(7.0);
                 ui.horizontal(|ui| {
                     ui.add_space(7.0);
@@ -8011,7 +8040,7 @@ impl eframe::App for CraftApp {
                     // Settings: an icon at the far end.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(8.0);
-                        let r = tool_button(ui, &self.man, MI_TUNE, "", true, crate::i18n::t("Open Settings in its own window"));
+                        let r = tool_button(ui, &self.man, "tool_settings", "", true, crate::i18n::t("Open Settings in its own window"));
                         self.hits.push((HitKind::Tool(ToolId::Settings), r));
                     });
                 });
@@ -8040,20 +8069,19 @@ impl eframe::App for CraftApp {
                             egui::Frame::new()
                                 .fill(pl().surface)
                                 .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
-                                .corner_radius(14.0)
-                                .inner_margin(egui::Margin::symmetric(32, 26))
+                                .corner_radius(7.0)
+                                .inner_margin(egui::Margin::symmetric(30, 24))
                                 .show(ui, |ui| {
                                     ui.vertical_centered(|ui| {
-                                        let (halo, _) = ui.allocate_exact_size(egui::vec2(58.0, 58.0), egui::Sense::hover());
-                                        ui.painter().circle_filled(halo.center(), 29.0, pl().surface_lt);
-                                        ui.painter().circle_stroke(halo.center(), 29.0, egui::Stroke::new(1.0_f32, pl().card_bd));
-                                        ui.painter().text(
-                                            halo.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            MI_CLOUD_DL,
-                                            crate::fonts::icon(28.0),
-                                            pl().txt,
+                                        let (halo, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                                        ui.painter().rect(
+                                            halo,
+                                            6.0,
+                                            pl().surface_lt,
+                                            egui::Stroke::new(1.0_f32, pl().card_bd),
+                                            egui::StrokeKind::Inside,
                                         );
+                                        line_icon(ui.painter(), halo.center(), 24.0, "Downloading", pl().txt);
                                         ui.add_space(8.0);
                                         ui.label(
                                             egui::RichText::new("Ready for high-speed downloads")
@@ -8071,8 +8099,8 @@ impl eframe::App for CraftApp {
                                                 egui::Frame::new()
                                                     .fill(pl().bg)
                                                     .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
-                                                    .corner_radius(99.0)
-                                                    .inner_margin(egui::Margin::symmetric(9, 3))
+                                                    .corner_radius(4.0)
+                                                    .inner_margin(egui::Margin::symmetric(8, 3))
                                                     .show(ui, |ui| {
                                                         ui.label(egui::RichText::new(k).size(10.0).color(pl().dim));
                                                     });
@@ -8992,7 +9020,7 @@ impl eframe::App for CraftApp {
                 }
             }
             if self.grab_busy {
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
             }
             let mut open = self.show_grabber;
             let grab_w = modal_width(ctx, 560.0);

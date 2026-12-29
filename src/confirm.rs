@@ -834,10 +834,7 @@ pub fn run() -> eframe::Result<()> {
     }
     eframe::run_native(
         "Add download",
-        eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        },
+        crate::gpu::native_options(viewport),
         Box::new(|cc| {
             setup_popup_fonts(cc);
             crate::app::apply_theme(&cc.egui_ctx, &crate::app::stored_theme());
@@ -908,7 +905,7 @@ impl eframe::App for ConfirmApp {
             }
         }
         if self.probing {
-            ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
         // Grow the window when the gear panel (or a notice) needs room, so the
         // concept surface itself never changes size or position.
@@ -944,9 +941,9 @@ impl eframe::App for ConfirmApp {
             };
             crate::app::paint_glass_panel(&p, card, 8.0, pl().glass_surface, pl().glass_bd, true);
             // ---- header: mark + title + window controls (drag to move) ----
-            dm_mark(&p, at(15.0, 11.0, 18.0, 18.0), ctx);
+            dm_mark(&p, at(14.0, 11.0, 26.0, 18.0), ctx);
             p.text(
-                egui::pos2(o.x + 41.0, o.y + 20.0),
+                egui::pos2(o.x + 48.0, o.y + 20.0),
                 egui::Align2::LEFT_CENTER,
                 "Download File Info",
                 semi(13.0),

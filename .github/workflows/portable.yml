@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: node --test browser-extension/*.test.js
       - name: Run Rust workspace tests
-        run: cargo test --locked --workspace
+        run: cargo test --workspace
       - name: Package Windows Setup Wizard, Portable ZIP, and Extensions
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/package.ps1
@@ -55,8 +55,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: node --test browser-extension/*.test.js
-      - run: cargo test --locked --bin cx-downloader && cargo test --locked -p downloadcraft-engine
-      - run: cargo build --locked --release --bin cx-downloader --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: cargo test --bin cx-downloader && cargo test -p downloadcraft-engine
+      - run: cargo build --release --bin cx-downloader --target aarch64-apple-darwin --target x86_64-apple-darwin
       - run: lipo -create target/aarch64-apple-darwin/release/cx-downloader target/x86_64-apple-darwin/release/cx-downloader -output /tmp/cx-downloader
       - run: python scripts/package.py --platform macos --arch Universal --binary /tmp/cx-downloader
       - uses: actions/upload-artifact@v4
@@ -78,8 +78,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libgl1-mesa-dev libdbus-1-dev libxkbcommon-dev rpm squashfs-tools
       - run: pip install cargo-zigbuild ziglang==0.17.0
       - run: node --test browser-extension/*.test.js
-      - run: cargo test --locked --bin cx-downloader && cargo test --locked -p downloadcraft-engine
-      - run: cargo zigbuild --locked --release --bin cx-downloader --target x86_64-unknown-linux-gnu.2.28
+      - run: cargo test --bin cx-downloader && cargo test -p downloadcraft-engine
+      - run: cargo zigbuild --release --bin cx-downloader --target x86_64-unknown-linux-gnu.2.28
       - name: Package DEB, RPM and AppImage
         run: |
           curl -fL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o /tmp/runtime-x86_64

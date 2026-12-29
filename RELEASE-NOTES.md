@@ -1,6 +1,29 @@
-# CX Downloader 1.0.2 — Rate-Limit-Free Update Checker Fix
+# CX Downloader 1.0.3 — Universal Low-Power / Zero-GPU Engine, Sharp Pro UI & Seamless Installer
 
-## What's new in 1.0.2
+## What's new in 1.0.3
+
+**Universal Graphics Optimization (Works Smoothly With or Without a GPU)**
+- **Zero Discrete GPU Drain (`src/gpu.rs`)**: Windows builds now render via DirectX 12 (`wgpu`) with strict integrated-GPU priority (Intel UHD/Iris, AMD Radeon iGPU), keeping discrete NVIDIA/AMD cards completely idle (0% usage, 0 MB VRAM).
+- **Runs on Old PCs, VMs & No-GPU Machines**: Automatically falls back to Windows' built-in Microsoft Basic Render Driver (WARP CPU software rasterizer) when no hardware GPU is available, and falls back to OpenGL (`glow`) on legacy Windows without DX12/Vulkan.
+- **CPU Software Mode Toggle (`Settings → Appearance`)**: Optional 1-click **CPU Software Rendering (0% GPU)** toggle (and `--software` CLI flag / `CX_SOFTWARE_RENDER=1`) for guaranteed 0% GPU usage on any machine.
+- **Eliminated GPU Repaint Spins**: Fixed unlimited-FPS `request_repaint()` loops during Video analysis, Site Grabber crawling, and file probing; throttled progress window repaints (`30ms` → `150ms`) and idle/tray wake intervals (`2s–3s`), with MSAA/depth/stencil buffers disabled (`0`) across all windows.
+
+**Sharp, Professional UI & Crisp Vector Iconography**
+- **Crisp Architectural Geometry**: Eliminated overly-rounded capsule/pill blobs across the main window, status column, sidebar, Settings cards, Download All Links chips, and Setup Wizard (`4px–6px` precision desktop corners instead of puffy pills).
+- **Uniform Lucide-Style Vector Icons**: Replaced mismatched font glyphs across the toolbar and table headers with pixel-clean stroke vector icons — fixing the duplicate Pause / Stop All icon bug and the oversized solid Date calendar icon.
+- **Fixed Visual Bugs Across Dialogs**:
+  - Fixed `CX` monogram overlapping the `Download File Info` title (`src/dm.rs` + `src/confirm.rs`) and clipping edges in the Progress window.
+  - Fixed the white-on-white `Hide web pages` toggle switch in `Download all links` (`src/links.rs`).
+  - Fixed icon font rendering on the Windows Startup status badge in Settings (`src/settings.rs`).
+  - Fixed sidebar active text contrast in Light mode and removed harsh hover outline boxes.
+
+**Seamless Auto-Close Installer (`os error 32` Fix)**
+- **Auto-Close Running Instances**: `CXDownloader-Setup-1.0.3.exe` now cleanly closes running background/tray `cx-downloader.exe` instances before upgrading, and safely renames locked executables aside (`.dcold`) so Windows `os error 32` sharing violations can never block an upgrade.
+- **Polished Error Screen**: Styled error summary box with `Retry` and `Close` actions.
+
+---
+
+## Included from 1.0.2 — Rate-Limit-Free Update Checker Fix
 
 **Fixed `Update check failed: HTTP 403 Forbidden`**
 - **Zero-Rate-Limit Release Detection**: App updates (`Check for updates` in About & on launch) and helper updates (`yt-dlp` / `ffmpeg` in Settings → Plugins) now resolve the latest tag directly via GitHub's `https://github.com/<repo>/releases/latest` redirect instead of calling the unauthenticated `api.github.com` REST API (which fails with `HTTP 403 rate limit exceeded` on shared ISP / CGNAT IP addresses).

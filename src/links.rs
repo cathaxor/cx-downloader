@@ -536,7 +536,7 @@ impl LinksApp {
                             } else {
                                 (t.surface, t.card_bd, t.dim)
                             };
-                            p.rect(r, 14.0, fill, Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
+                            p.rect(r, 5.0, fill, Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
                             let mut x = r.min.x + 10.0;
                             if let Some(k) = k {
                                 p.circle_filled(Pos2::new(x + 3.5, r.center().y), 3.5, k.color(dark));
@@ -555,10 +555,21 @@ impl LinksApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(toggle_w, 28.0), Sense::click());
                 let p = ui.painter();
-                let sw = Rect::from_min_size(Pos2::new(r.min.x, r.center().y - 8.0), Vec2::new(28.0, 16.0));
-                p.rect_filled(sw, 8.0, if self.hide_pages { t.primary } else { t.surface_lt });
+                let sw = Rect::from_min_size(Pos2::new(r.min.x, r.center().y - 8.0), Vec2::new(30.0, 16.0));
+                let track_fill = if self.hide_pages {
+                    Color32::from_rgb(0x22, 0xc5, 0x5e)
+                } else {
+                    t.surface_lt
+                };
+                p.rect(
+                    sw,
+                    8.0,
+                    track_fill,
+                    Stroke::new(1.0_f32, if self.hide_pages { track_fill } else { t.card_bd }),
+                    egui::StrokeKind::Inside,
+                );
                 let kx = if self.hide_pages { sw.max.x - 8.0 } else { sw.min.x + 8.0 };
-                p.circle_filled(Pos2::new(kx, sw.center().y), 6.0, Color32::WHITE);
+                p.circle_filled(Pos2::new(kx, sw.center().y), 5.5, Color32::WHITE);
                 p.text(Pos2::new(sw.max.x + 8.0, r.center().y), Align2::LEFT_CENTER, "Hide web pages", reg(11.5), if resp.hovered() { t.txt } else { t.dim });
                 if resp.on_hover_text("Folder listings, site pages and social links").clicked() {
                     self.hide_pages = !self.hide_pages;
@@ -1066,7 +1077,7 @@ pub fn run() -> eframe::Result<()> {
     }
     eframe::run_native(
         "Download all links",
-        eframe::NativeOptions { viewport, ..Default::default() },
+        crate::gpu::native_options(viewport),
         Box::new(|cc| {
             crate::app::setup_fonts(cc);
             crate::app::apply_theme(&cc.egui_ctx, &crate::app::stored_theme());

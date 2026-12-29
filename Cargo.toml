@@ -1,6 +1,6 @@
 [package]
 name = "download_craft"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "CX Downloader — a fast, modern, offline-first download manager (egui GUI + CLI)"
 license = "MIT"
@@ -65,6 +65,7 @@ sevenz-rust2 = { version = "0.24", default-features = false, features = ["aes256
 unrar = "0.5"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.32", features = ["wgpu"] }
 tray-icon = "0.20"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Networking_WinHttp", "Win32_System_Registry"] }
 

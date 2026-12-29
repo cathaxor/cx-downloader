@@ -173,10 +173,14 @@ pub fn paint_cx_monogram(p: &egui::Painter, rect: egui::Rect, tex: &egui::Textur
     p.image(tex.id(), rect, uv, egui::Color32::WHITE);
 }
 
-/// Approved CX Downloader mark: renders the approved white CX monogram directly.
+/// Approved CX Downloader mark: renders the approved white CX monogram fitted
+/// strictly inside `r` (preserving its 2.19:1 aspect ratio so it never collides
+/// with adjacent title text or clips window borders).
 pub fn dm_mark(p: &egui::Painter, r: egui::Rect, ctx: &egui::Context) {
     let tex = get_or_load_cx_logo(ctx);
-    let h = r.height();
+    let max_w = r.width().max(12.0);
+    let max_h = r.height().max(8.0);
+    let h = max_h.min(max_w / 2.19);
     let w = h * 2.19;
     let r_mono = egui::Rect::from_center_size(r.center(), egui::vec2(w, h));
     paint_cx_monogram(p, r_mono, &tex, true);

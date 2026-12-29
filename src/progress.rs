@@ -562,10 +562,7 @@ pub fn run() -> eframe::Result<()> {
     }
     eframe::run_native(
         crate::model::APP_NAME,
-        eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        },
+        crate::gpu::native_options(viewport),
         Box::new(|cc| {
             // `true`: this whole window is the concept, so Segoe UI also
             // becomes its default proportional face.
@@ -614,9 +611,9 @@ impl eframe::App for ProgressApp {
         let live_active = self.snap.live
             || self.item.as_ref().map_or(false, |it| matches!(it.status, Status::Downloading | Status::Queued));
         if live_active {
-            ctx.request_repaint_after(Duration::from_millis(30));
+            ctx.request_repaint_after(Duration::from_millis(150));
         } else {
-            ctx.request_repaint_after(Duration::from_millis(250));
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
 
         // The card follows the concept's own rules: one 25px row per part,
@@ -1247,24 +1244,18 @@ impl ProgressApp {
                     DM_ACC2,
                 );
             }
-            ui.ctx().request_repaint_after(Duration::from_millis(30));
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
         } else if frac > 0.0 {
             let w = (PROG_W * frac).max(PROG_H);
             let fill = egui::Rect::from_min_size(track.min, egui::vec2(w, PROG_H));
             let live = self.snap.live && !matches!(item.status, Status::Paused | Status::Completed | Status::Failed(_));
+            dm_gradient_x(&p, fill, 2.5, DM_ACC, DM_ACC2);
             if live {
-                // Soft glow under the filled part.
-                p.rect_filled(fill.expand(2.0), 6.0, DM_ACC2.gamma_multiply(0.18));
-            }
-            dm_gradient_x(&p, fill, 4.0, DM_ACC, DM_ACC2);
-            if live {
-                // Diagonal stripes that keep moving and a light sheen that
-                // sweeps across: the bar reads as busy even when the
-                // percentage creeps.
+                // Subtle diagonal motion while bytes are actively arriving.
                 let t = ui.input(|i| i.time) as f32;
                 let clip = p.with_clip_rect(fill.intersect(p.clip_rect()));
                 let step = 12.0;
-                let off = (t * 28.0) % step;
+                let off = (t * 24.0) % step;
                 let mut x = fill.min.x - PROG_H - step + off;
                 while x < fill.max.x {
                     clip.add(egui::Shape::convex_polygon(
@@ -1274,15 +1265,12 @@ impl ProgressApp {
                             egui::pos2(x + step / 2.0 + PROG_H, fill.min.y),
                             egui::pos2(x + PROG_H, fill.min.y),
                         ],
-                        egui::Color32::from_white_alpha(34),
+                        egui::Color32::from_white_alpha(28),
                         egui::Stroke::NONE,
                     ));
                     x += step;
                 }
-                let sw = (w * 0.35).clamp(24.0, 120.0);
-                let sx = fill.min.x - sw + ((t / 1.6).fract()) * (w + sw * 2.0);
-                sheen(&clip, egui::Rect::from_min_size(egui::pos2(sx, fill.min.y), egui::vec2(sw, PROG_H)));
-                ui.ctx().request_repaint_after(Duration::from_millis(40));
+                ui.ctx().request_repaint_after(Duration::from_millis(150));
             }
         }
         ui.interact(

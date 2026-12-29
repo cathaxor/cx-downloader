@@ -15,6 +15,7 @@ mod engine;
 mod fonts;
 mod ftp;
 mod gdrive;
+mod gpu;
 mod grabber;
 mod i18n;
 mod links;
@@ -123,9 +124,15 @@ fn main() -> eframe::Result<()> {
     if after_update {
         selfupdate::wait_for_previous(&args);
     }
+    // Filter out renderer-only flags so `--software` launches the GUI normally.
+    let cli_args: Vec<String> = args
+        .iter()
+        .filter(|a| a.as_str() != "--software" && a.as_str() != "--cpu-render")
+        .cloned()
+        .collect();
     // CLI mode when a subcommand is given (`--help` works too).
-    if args.len() > 1 && !after_update && !at_startup {
-        match cli::Cli::try_parse_from(&args) {
+    if cli_args.len() > 1 && !after_update && !at_startup {
+        match cli::Cli::try_parse_from(&cli_args) {
             Ok(c) => {
                 if let Err(e) = cli::run(c) {
                     eprintln!("error: {e:#}");
@@ -180,10 +187,7 @@ fn main() -> eframe::Result<()> {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
+    let options = gpu::native_options(viewport);
     // Site rules for the browser extension: newer ones from the project, at
     // most once a day, off the UI thread.
     std::thread::spawn(crate::native_host::refresh_site_rules);
