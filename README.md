@@ -87,11 +87,13 @@ Full notes: [RELEASE-NOTES.md](RELEASE-NOTES.md).
 
 <table>
   <tr>
-    <td width="58%" valign="top">
-      <img src="docs/screenshot-settings.png" alt="Settings window, Plugins page">
-      <p><b>Settings</b> — yt-dlp, FFmpeg and the JavaScript runtime install and update themselves.</p>
+    <td width="55%" valign="top">
+      <img src="docs/screenshot-settings.png" alt="CX Downloader Settings — Pro Tools (Remote Dashboard, Debrid, RSS)">
+      <p><b>Settings → Pro Tools</b> — PIN-protected Remote Web Dashboard, Debrid Unrestrictor, and RSS Auto-Downloader.</p>
     </td>
-    <td width="42%" valign="top">
+    <td width="45%" valign="top">
+      <img src="docs/screenshot-installer.png" alt="CX Downloader Setup Wizard for Windows">
+      <p><b>Windows Setup Wizard</b> — guided 1-click installation with shortcuts and browser integration.</p>
       <img src="docs/screenshot-download-complete.png" alt="Download complete dialog">
       <p><b>Done</b> — open the file, open it with another app, or show its folder.</p>
     </td>
