@@ -1,4 +1,17 @@
-# CX Downloader 1.0.3 — Universal Low-Power / Zero-GPU Engine, Sharp Pro UI & Seamless Installer
+# CX Downloader 1.1.0 — Modern Fluent / Linear Redesign
+
+## What's new in 1.1.0
+
+**Complete Modern Fluent / Linear Dark & Light Design System**
+- **Spacious Edge-to-Edge Workspace (`1120×660`)**: Eliminated cramped nested box-inside-box frames in favor of a clean borderless `216px` left navigation rail, crisp 1px hairline dividers, layered deep-slate Dark (`#0d1117` / `#11161f` / `#0e131b`) and crisp Light themes, and cohesive Electric Blue (`#2563eb` / `#38bdf8`) brand accents.
+- **Smooth Anti-Aliased Icons & Full Labeled Toolbar**: Replaced jagged stroke vectors and unlabeled mystery buttons with smooth bundled Material Icons + clear labels (`+ Add URL`, `Resume`, `Pause`, `Stop All`, `Delete`, `Video`, `Queues`, `Grabber`, `Settings`), with subtle cyan highlight on Video and red hover accent on Delete.
+- **Always-Visible Inline Search & Clean Table**: Replaced the shrinking search circle with a permanent `210px` inline search field in the title bar, switched table headers to clean uppercase typography (no cluttered header icons), expanded row height to an airy `44px`, and styled inline status dots without bulky capsule pills.
+- **Open Actionable Empty State**: Replaced the awkward boxed empty screen with an open, balanced hero canvas featuring direct `+ Add Download URL` and `Video Downloader` buttons.
+- **Unified Dialogs, Settings, Extension & Remote Dashboard**: Upgraded Add Download, Download File Info, Video Downloader, Details, About, Download All Links, Settings (`760×560`), Windows Setup Wizard, Browser Extension popup, and Remote Web Dashboard to share the exact same Fluent Slate + Electric Blue design tokens and crisp `5px–6px` geometry.
+
+---
+
+## Included from 1.0.3 — Universal Low-Power / Zero-GPU Engine & Seamless Installer
 
 ## What's new in 1.0.3
 

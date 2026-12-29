@@ -691,8 +691,8 @@ pub fn run() -> eframe::Result<()> {
     // the main GUI. 640 wide is the concept's window width.
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CX Downloader Settings")
-        .with_inner_size([640.0, 520.0])
-        .with_min_inner_size([600.0, 430.0])
+        .with_inner_size([760.0, 560.0])
+        .with_min_inner_size([660.0, 460.0])
         .with_resizable(true);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
@@ -807,8 +807,8 @@ impl eframe::App for SettingsApp {
             .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin::ZERO))
             .show(ctx, |ui| {
                 let full = ui.max_rect();
-                let foot_h = 49.0;
-                let rail_w = 168.0;
+                let foot_h = 52.0;
+                let rail_w = 196.0;
                 let foot = Rect::from_min_max(
                     egui::pos2(full.left(), full.bottom() - foot_h),
                     full.max,
@@ -933,11 +933,11 @@ struct Tok {
 fn tok() -> Tok {
     let p = pl();
     let dark = p.txt.r() > 128;
-    let card = if dark { p.surface_lt } else { p.bg };
+    let card = if dark { p.surface } else { p.bg };
     Tok {
-        bg: p.surface,
+        bg: p.central_bg,
         card,
-        input: if dark { p.central_bg } else { p.bg },
+        input: p.dm_trough,
         hover: if dark { p.dm_hover2 } else { p.surface_lt },
         btn: blend(card, p.txt, 0.08),
         btn_bd: blend(card, p.txt, 0.22),
@@ -1008,40 +1008,29 @@ fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     let label = crate::i18n::t(label);
     let t = tok();
     let enabled = ui.is_enabled();
-    let dark = t.text.r() > 128;
     let fg = if primary {
-        if dark {
-            Color32::from_rgb(0x09, 0x0b, 0x10)
-        } else {
-            Color32::WHITE
-        }
+        Color32::WHITE
     } else if enabled {
         t.text2
     } else {
         t.muted
     };
-    let font = if primary { semi(11.0) } else { reg(11.0) };
+    let font = if primary { semi(11.5) } else { reg(11.5) };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), fg);
     let size = Vec2::new(
         galley.size().x + 28.0,
-        (galley.size().y + 10.0).max(28.0),
+        (galley.size().y + 10.0).max(30.0),
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hov = resp.hovered() && enabled;
     let (bg, bd) = if primary {
-        if dark {
-            if hov {
-                (Color32::WHITE, Color32::WHITE)
-            } else {
-                (Color32::from_rgb(0xee, 0xf2, 0xf6), Color32::WHITE)
-            }
-        } else if hov {
-            (Color32::from_rgb(0x24, 0x28, 0x36), Color32::from_rgb(0x24, 0x28, 0x36))
+        if hov {
+            (Color32::from_rgb(0x3b, 0x82, 0xf6), Color32::from_rgb(0x60, 0xa5, 0xfa))
         } else {
-            (Color32::from_rgb(0x11, 0x13, 0x1c), Color32::from_rgb(0x11, 0x13, 0x1c))
+            (Color32::from_rgb(0x25, 0x63, 0xeb), Color32::from_rgb(0x3b, 0x82, 0xf6))
         }
     } else {
         (
@@ -1190,26 +1179,14 @@ fn checkbox(
     );
     let p = ui.painter();
     let border = if *on {
-        if ui.visuals().dark_mode {
-            Color32::WHITE
-        } else {
-            t.accent
-        }
+        t.accent
     } else if resp.hovered() {
         t.text2
     } else {
-        // A bare `t.border` is a hairline tuned for the pane background; on a
-        // card fill the two values are within one step of each other and the
-        // box disappears, so an off box gets a real control border (the
-        // concept's `--btn-border`) and the concept's input fill.
         blend(t.border, t.text2, 0.35)
     };
     let fill = if *on {
-        if ui.visuals().dark_mode {
-            Color32::from_rgb(0x22, 0x22, 0x22)
-        } else {
-            t.accent
-        }
+        t.accent
     } else {
         t.input
     };
@@ -1520,15 +1497,11 @@ fn switch_row(ui: &mut Ui, salt: &str, on: &mut bool, label: &str, hint: &str) -
         hg,
         t.muted,
     );
-    let active_track = if ui.visuals().dark_mode {
-        Color32::from_rgb(0x22, 0xc5, 0x5e)
-    } else {
-        t.accent
-    };
-    p.rect_filled(track, 9.5, blend(t.track, active_track, anim));
+    let active_track = t.accent;
+    p.rect_filled(track, 8.5, blend(t.track, active_track, anim));
     p.circle_filled(
-        egui::pos2(track.left() + 9.5 + 15.0 * anim, track.center().y),
-        7.0,
+        egui::pos2(track.left() + 8.5 + 15.0 * anim, track.center().y),
+        6.2,
         Color32::WHITE,
     );
     if resp.clicked() {
@@ -1870,11 +1843,11 @@ fn segmented(ui: &mut Ui, salt: &str, options: &[&str], current: &mut String) ->
         let active = current == o;
         if active {
             if ui.visuals().dark_mode {
-                p.rect_filled(seg, 4.0, Color32::from_rgb(0x22, 0x22, 0x22));
+                p.rect_filled(seg, 4.0, wash(t.accent, 34));
                 p.rect_stroke(
                     seg,
                     4.0,
-                    Stroke::new(1.0_f32, Color32::from_rgb(0x44, 0x44, 0x44)),
+                    Stroke::new(1.0_f32, t.accent),
                     StrokeKind::Inside,
                 );
             } else {

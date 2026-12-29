@@ -1341,9 +1341,9 @@ impl eframe::App for ConfirmApp {
             let x_b = ui.interact(cancel_r, egui::Id::new("popup-cancel"), egui::Sense::click());
             btn_flat(&p, add_r, a_b.hovered(), "Add");
             let (bg, bd) = if d_b.hovered() {
-                (egui::Color32::from_rgb(0x28, 0x28, 0x28), egui::Color32::from_rgb(0x48, 0x48, 0x48))
+                (egui::Color32::from_rgb(0x3b, 0x82, 0xf6), egui::Color32::from_rgb(0x60, 0xa5, 0xfa))
             } else {
-                (egui::Color32::from_rgb(0x1c, 0x1c, 0x1c), egui::Color32::from_rgb(0x33, 0x33, 0x33))
+                (egui::Color32::from_rgb(0x25, 0x63, 0xeb), egui::Color32::from_rgb(0x3b, 0x82, 0xf6))
             };
             p.rect(dl_r, DM_RAD, bg, egui::Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
             p.text(

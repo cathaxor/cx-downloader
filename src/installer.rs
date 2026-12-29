@@ -135,12 +135,12 @@ fn primary_btn(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
         egui::RichText::new(label)
             .size(12.5)
             .strong()
-            .color(egui::Color32::from_rgb(9, 11, 16)),
+            .color(egui::Color32::WHITE),
     )
-    .fill(egui::Color32::from_rgb(242, 244, 248))
-    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::WHITE))
-    .corner_radius(5.0)
-    .min_size(egui::vec2(min_w, 32.0));
+    .fill(egui::Color32::from_rgb(0x25, 0x63, 0xeb))
+    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3b, 0x82, 0xf6)))
+    .corner_radius(6.0)
+    .min_size(egui::vec2(min_w, 34.0));
     ui.add(btn)
 }
 
@@ -148,37 +148,38 @@ fn secondary_btn(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
     let btn = egui::Button::new(
         egui::RichText::new(label)
             .size(12.5)
-            .color(egui::Color32::from_rgb(215, 220, 230)),
+            .color(egui::Color32::from_rgb(0xc8, 0xd4, 0xe6)),
     )
-    .fill(egui::Color32::from_rgb(22, 24, 32))
-    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(52, 56, 70)))
-    .corner_radius(5.0)
-    .min_size(egui::vec2(min_w, 32.0));
+    .fill(egui::Color32::from_rgb(0x13, 0x19, 0x24))
+    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x27, 0x34, 0x4b)))
+    .corner_radius(6.0)
+    .min_size(egui::vec2(min_w, 34.0));
     ui.add(btn)
 }
 
 impl eframe::App for InstallerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Enforce dark glass styling
+        // Modern Fluent Dark styling
         let mut visuals = egui::Visuals::dark();
-        visuals.window_fill = egui::Color32::from_rgb(10, 10, 13);
-        visuals.panel_fill = egui::Color32::from_rgb(10, 10, 13);
-        visuals.extreme_bg_color = egui::Color32::from_rgb(16, 16, 20);
-        visuals.override_text_color = Some(egui::Color32::WHITE);
+        visuals.window_fill = egui::Color32::from_rgb(0x0d, 0x11, 0x17);
+        visuals.panel_fill = egui::Color32::from_rgb(0x0d, 0x11, 0x17);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(0x11, 0x16, 0x1f);
+        visuals.selection.bg_fill = egui::Color32::from_rgb(0x25, 0x63, 0xeb);
+        visuals.override_text_color = Some(egui::Color32::from_rgb(0xf1, 0xf5, 0xf9));
         ctx.set_visuals(visuals);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(10, 10, 13)).inner_margin(egui::Margin::same(24)))
+            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(0x0d, 0x11, 0x17)).inner_margin(egui::Margin::same(24)))
             .show(ctx, |ui| {
                 // Top Header Strip
                 ui.horizontal(|ui| {
                     egui::Frame::NONE
-                        .fill(egui::Color32::from_rgb(24, 24, 30))
-                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(56, 56, 66)))
+                        .fill(egui::Color32::from_rgb(0x16, 0x25, 0x42))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x2f, 0x81, 0xf7)))
                         .corner_radius(6.0)
-                        .inner_margin(egui::Margin::symmetric(7, 3))
+                        .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("CX").size(12.0).strong().color(egui::Color32::WHITE));
+                            ui.label(egui::RichText::new("CX").size(12.0).strong().color(egui::Color32::from_rgb(0x38, 0xbd, 0xf8)));
                         });
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new("CX Downloader").size(18.0).strong().color(egui::Color32::WHITE));
@@ -253,14 +254,14 @@ impl InstallerApp {
             ui.add_space(18.0);
 
             egui::Frame::NONE
-                .fill(egui::Color32::from_rgb(18, 18, 22))
-                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(40, 40, 48)))
+                .fill(egui::Color32::from_rgb(0x13, 0x19, 0x24))
+                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x1f, 0x29, 0x3a)))
                 .corner_radius(6.0)
                 .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     ui.set_width(476.0);
-                    let icon_col = egui::Color32::from_rgb(220, 220, 228);
-                    let text_col = egui::Color32::from_rgb(230, 230, 235);
+                    let icon_col = egui::Color32::from_rgb(0x38, 0xbd, 0xf8);
+                    let text_col = egui::Color32::from_rgb(0xe2, 0xe8, 0xf0);
                     for (glyph, desc) in [
                         (MI_SPEED, "Up to 32 parallel segmented connections with dynamic work stealing"),
                         (MI_SLIDESHOW, "4K/1080p Video & Audio Extractor (YouTube, Reels, TikTok, 30+ sites)"),

@@ -557,7 +557,7 @@ impl LinksApp {
                 let p = ui.painter();
                 let sw = Rect::from_min_size(Pos2::new(r.min.x, r.center().y - 8.0), Vec2::new(30.0, 16.0));
                 let track_fill = if self.hide_pages {
-                    Color32::from_rgb(0x22, 0xc5, 0x5e)
+                    t.primary
                 } else {
                     t.surface_lt
                 };
@@ -793,7 +793,7 @@ impl LinksApp {
             let resp = ui.interact(r, egui::Id::new(("links-seg", k)), Sense::click());
             let on = self.by_category == val;
             if on {
-                p.rect(r, 4.0, Color32::from_rgb(0x22, 0x22, 0x22), Stroke::new(1.0_f32, Color32::from_rgb(0x44, 0x44, 0x44)), egui::StrokeKind::Inside);
+                p.rect(r, 4.0, t.primary.gamma_multiply(0.20), Stroke::new(1.0_f32, t.primary), egui::StrokeKind::Inside);
             } else if resp.hovered() {
                 p.rect_filled(r, 4.0, t.surface_lt);
             }
@@ -853,9 +853,9 @@ impl LinksApp {
             let resp = ui.interact(r, egui::Id::new(("links-btn", id)), if enabled { Sense::click() } else { Sense::hover() });
             let (fill, bd, fg) = if primary {
                 if resp.hovered() && enabled {
-                    (Color32::from_rgb(0x28, 0x28, 0x28), Color32::from_rgb(0x48, 0x48, 0x48), Color32::WHITE)
+                    (Color32::from_rgb(0x3b, 0x82, 0xf6), Color32::from_rgb(0x60, 0xa5, 0xfa), Color32::WHITE)
                 } else {
-                    (Color32::from_rgb(0x1c, 0x1c, 0x1c), Color32::from_rgb(0x33, 0x33, 0x33), Color32::WHITE)
+                    (Color32::from_rgb(0x25, 0x63, 0xeb), Color32::from_rgb(0x3b, 0x82, 0xf6), Color32::WHITE)
                 }
             } else {
                 (if resp.hovered() && enabled { t.surface_lt } else { t.surface }, t.card_bd, t.txt)
@@ -887,7 +887,7 @@ impl LinksApp {
 fn paint_check(p: &egui::Painter, r: Rect, on: bool, mixed: bool, hover: bool) {
     let t = pl();
     if on || mixed {
-        p.rect(r, 4.0, Color32::from_rgb(0x22, 0x22, 0x22), Stroke::new(1.2_f32, Color32::WHITE), egui::StrokeKind::Inside);
+        p.rect(r, 4.0, t.primary, Stroke::new(1.2_f32, t.primary), egui::StrokeKind::Inside);
         if on {
             p.text(r.center(), Align2::CENTER_CENTER, MI_CHECK, icon(13.0), Color32::WHITE);
         } else {

@@ -178,8 +178,8 @@ fn main() -> eframe::Result<()> {
     // update chip, window buttons — `main_window_titlebar.html`). Drag, resize,
     // snap and double-click still go through the OS (`StartDrag` / `BeginResize`).
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([920.0, 500.0])
-        .with_min_inner_size([840.0, 480.0])
+        .with_inner_size([1120.0, 660.0])
+        .with_min_inner_size([900.0, 520.0])
         .with_decorations(false);
     if at_startup {
         viewport = viewport.with_visible(false);

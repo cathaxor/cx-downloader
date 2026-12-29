@@ -17,8 +17,8 @@ type PlatformTray = ();
 /// windows (main, Add-download dialog, progress) uses this radius.
 pub const RADIUS: f32 = 6.0;
 
-/// Unified title bar height (`main_window_titlebar.html` `.title-bar`).
-pub const TB_H: f32 = 46.0;
+/// Unified title bar height.
+pub const TB_H: f32 = 44.0;
 
 /// Every hand-painted surface reads its colours from the ACTIVE palette
 /// (`pl()`) instead of a hard-coded constant, so a theme switch repaints the
@@ -112,107 +112,107 @@ pub struct Palette {
 }
 
 pub const DARK_PAL: Palette = Palette {
-    bg: egui::Color32::from_rgb(0x07, 0x08, 0x0c),
-    surface: egui::Color32::from_rgb(0x0c, 0x0e, 0x14),
-    surface_lt: egui::Color32::from_rgb(0x15, 0x19, 0x23),
-    header_bg: egui::Color32::from_rgb(0x09, 0x0b, 0x10),
-    central_bg: egui::Color32::from_rgb(0x0a, 0x0c, 0x11),
-    card_bd: egui::Color32::from_rgb(0x1e, 0x23, 0x30),
-    primary: egui::Color32::from_rgb(0xff, 0xff, 0xff),
-    secondary: egui::Color32::from_rgb(0xd4, 0xd4, 0xd4),
-    txt: egui::Color32::from_rgb(0xf8, 0xfa, 0xfc),
-    dim: egui::Color32::from_rgb(0x98, 0xa2, 0xb3),
+    bg: egui::Color32::from_rgb(0x0d, 0x11, 0x17),
+    surface: egui::Color32::from_rgb(0x11, 0x16, 0x1f),
+    surface_lt: egui::Color32::from_rgb(0x19, 0x22, 0x31),
+    header_bg: egui::Color32::from_rgb(0x0b, 0x0f, 0x16),
+    central_bg: egui::Color32::from_rgb(0x0e, 0x13, 0x1b),
+    card_bd: egui::Color32::from_rgb(0x1f, 0x29, 0x3a),
+    primary: egui::Color32::from_rgb(0x2f, 0x81, 0xf7),
+    secondary: egui::Color32::from_rgb(0x38, 0xbd, 0xf8),
+    txt: egui::Color32::from_rgb(0xf1, 0xf5, 0xf9),
+    dim: egui::Color32::from_rgb(0x8b, 0x97, 0xad),
     success: egui::Color32::from_rgb(0x34, 0xd3, 0x99),
     warning: egui::Color32::from_rgb(0xf5, 0x9e, 0x0b),
     error: egui::Color32::from_rgb(0xf8, 0x71, 0x71),
-    sel_bg: egui::Color32::from_rgb(0x14, 0x18, 0x22),
-    sel_bd: egui::Color32::from_rgb(0x2a, 0x31, 0x42),
-    hover_bg: egui::Color32::from_rgba_premultiplied(11, 11, 11, 11),
-    modal_bg: egui::Color32::from_rgb(0x0c, 0x0e, 0x14),
-    modal_bd: egui::Color32::from_rgb(0x26, 0x2c, 0x3a),
-    scrim: egui::Color32::from_rgba_premultiplied(0, 0, 0, 165),
-    bar_bd: egui::Color32::from_rgba_premultiplied(22, 22, 22, 22),
-    track: egui::Color32::from_rgb(0x1b, 0x20, 0x2c),
-    notice: egui::Color32::from_rgb(0xf8, 0xfa, 0xfc),
-    dm_card: egui::Color32::from_rgb(0x0c, 0x0e, 0x14),
-    dm_line: egui::Color32::from_rgb(0x1e, 0x23, 0x30),
-    dm_box_bd: egui::Color32::from_rgb(0x2a, 0x31, 0x42),
-    dm_txt: egui::Color32::from_rgb(0xf8, 0xfa, 0xfc),
-    dm_dim: egui::Color32::from_rgb(0x98, 0xa2, 0xb3),
-    dm_hover: egui::Color32::from_rgb(0x14, 0x18, 0x22),
-    dm_hover2: egui::Color32::from_rgb(0x1c, 0x21, 0x2e),
-    dm_trough: egui::Color32::from_rgb(0x10, 0x13, 0x1b),
-    dm_lbl: egui::Color32::from_rgb(0x94, 0xa3, 0xb8),
-    dm_head: egui::Color32::from_rgb(0xa0, 0xae, 0xc0),
+    sel_bg: egui::Color32::from_rgb(0x15, 0x24, 0x3b),
+    sel_bd: egui::Color32::from_rgb(0x25, 0x63, 0xeb),
+    hover_bg: egui::Color32::from_rgba_premultiplied(12, 16, 24, 14),
+    modal_bg: egui::Color32::from_rgb(0x13, 0x19, 0x24),
+    modal_bd: egui::Color32::from_rgb(0x27, 0x34, 0x4b),
+    scrim: egui::Color32::from_rgba_premultiplied(0, 0, 0, 155),
+    bar_bd: egui::Color32::from_rgba_premultiplied(30, 41, 59, 60),
+    track: egui::Color32::from_rgb(0x1c, 0x25, 0x36),
+    notice: egui::Color32::from_rgb(0x38, 0xbd, 0xf8),
+    dm_card: egui::Color32::from_rgb(0x13, 0x19, 0x24),
+    dm_line: egui::Color32::from_rgb(0x17, 0x1f, 0x2e),
+    dm_box_bd: egui::Color32::from_rgb(0x28, 0x35, 0x4c),
+    dm_txt: egui::Color32::from_rgb(0xf1, 0xf5, 0xf9),
+    dm_dim: egui::Color32::from_rgb(0x8b, 0x97, 0xad),
+    dm_hover: egui::Color32::from_rgb(0x1a, 0x24, 0x36),
+    dm_hover2: egui::Color32::from_rgb(0x21, 0x2e, 0x45),
+    dm_trough: egui::Color32::from_rgb(0x0d, 0x12, 0x1b),
+    dm_lbl: egui::Color32::from_rgb(0x8b, 0x97, 0xad),
+    dm_head: egui::Color32::from_rgb(0x94, 0xa3, 0xb8),
     dm_warn: egui::Color32::from_rgb(0xf8, 0x71, 0x71),
-    cg_bg: egui::Color32::from_rgb(0x0c, 0x0e, 0x14),
-    cg_bd: egui::Color32::from_rgb(0x26, 0x2c, 0x3a),
-    cg_txt: egui::Color32::from_rgb(0xf8, 0xfa, 0xfc),
-    cg_dim: egui::Color32::from_rgb(0x98, 0xa2, 0xb3),
+    cg_bg: egui::Color32::from_rgb(0x13, 0x19, 0x24),
+    cg_bd: egui::Color32::from_rgb(0x27, 0x34, 0x4b),
+    cg_txt: egui::Color32::from_rgb(0xf1, 0xf5, 0xf9),
+    cg_dim: egui::Color32::from_rgb(0x8b, 0x97, 0xad),
     cg_ctl: egui::Color32::from_rgb(0x94, 0xa3, 0xb8),
-    cg_box_bg: egui::Color32::from_rgb(0x11, 0x14, 0x1c),
-    cg_box_bd: egui::Color32::from_rgb(0x26, 0x2c, 0x3a),
-    cg_btn_bd: egui::Color32::from_rgb(0x38, 0x41, 0x56),
-    cg_box_txt: egui::Color32::from_rgb(0xf8, 0xfa, 0xfc),
-    cg_hover: egui::Color32::from_rgb(0x16, 0x1b, 0x26),
-    glass_panel: egui::Color32::from_rgba_premultiplied(11, 13, 19, 236),
-    glass_surface: egui::Color32::from_rgba_premultiplied(16, 19, 27, 242),
-    glass_hover: egui::Color32::from_rgba_premultiplied(27, 32, 44, 245),
-    glass_bd: egui::Color32::from_rgba_premultiplied(46, 54, 71, 210),
-    glass_highlight: egui::Color32::from_rgba_premultiplied(16, 16, 16, 16),
-    glass_shadow: egui::Color32::from_rgba_premultiplied(0, 0, 0, 140),
+    cg_box_bg: egui::Color32::from_rgb(0x0f, 0x14, 0x1e),
+    cg_box_bd: egui::Color32::from_rgb(0x25, 0x31, 0x47),
+    cg_btn_bd: egui::Color32::from_rgb(0x33, 0x43, 0x5f),
+    cg_box_txt: egui::Color32::from_rgb(0xf1, 0xf5, 0xf9),
+    cg_hover: egui::Color32::from_rgb(0x1b, 0x25, 0x38),
+    glass_panel: egui::Color32::from_rgba_premultiplied(17, 22, 31, 245),
+    glass_surface: egui::Color32::from_rgba_premultiplied(19, 25, 36, 248),
+    glass_hover: egui::Color32::from_rgba_premultiplied(24, 34, 52, 248),
+    glass_bd: egui::Color32::from_rgba_premultiplied(43, 56, 80, 235),
+    glass_highlight: egui::Color32::from_rgba_premultiplied(20, 28, 42, 24),
+    glass_shadow: egui::Color32::from_rgba_premultiplied(0, 0, 0, 145),
 };
 
 pub const LIGHT_PAL: Palette = Palette {
-    bg: egui::Color32::from_rgb(0xEE, 0xF0, 0xF6),
-    surface: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    surface_lt: egui::Color32::from_rgb(0xE6, 0xE9, 0xF2),
-    header_bg: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    bg: egui::Color32::from_rgb(0xF3, 0xF5, 0xF9),
+    surface: egui::Color32::from_rgb(0xF8, 0xFA, 0xFC),
+    surface_lt: egui::Color32::from_rgb(0xE8, 0xEE, 0xF7),
+    header_bg: egui::Color32::from_rgb(0xF8, 0xFA, 0xFC),
     central_bg: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    card_bd: egui::Color32::from_rgb(0xD5, 0xD9, 0xE6),
-    primary: egui::Color32::from_rgb(0x1c, 0x1c, 0x1c),
-    secondary: egui::Color32::from_rgb(0x38, 0x38, 0x38),
-    txt: egui::Color32::from_rgb(0x20, 0x24, 0x33),
-    dim: egui::Color32::from_rgb(0x5F, 0x67, 0x78),
-    success: egui::Color32::from_rgb(0x1A, 0xA9, 0x4B),
-    warning: egui::Color32::from_rgb(0xB4, 0x6A, 0x05),
-    error: egui::Color32::from_rgb(0xD9, 0x2B, 0x1E),
-    sel_bg: egui::Color32::from_rgba_premultiplied(0, 0, 0, 20),
-    sel_bd: egui::Color32::from_rgb(0x38, 0x38, 0x38),
-    hover_bg: egui::Color32::from_rgba_premultiplied(1, 2, 3, 18),
+    card_bd: egui::Color32::from_rgb(0xE2, 0xE8, 0xF0),
+    primary: egui::Color32::from_rgb(0x25, 0x63, 0xEB),
+    secondary: egui::Color32::from_rgb(0x02, 0x84, 0xC7),
+    txt: egui::Color32::from_rgb(0x0F, 0x17, 0x2A),
+    dim: egui::Color32::from_rgb(0x64, 0x74, 0x8B),
+    success: egui::Color32::from_rgb(0x16, 0xA3, 0x4A),
+    warning: egui::Color32::from_rgb(0xD9, 0x77, 0x06),
+    error: egui::Color32::from_rgb(0xDC, 0x26, 0x26),
+    sel_bg: egui::Color32::from_rgb(0xEB, 0xF3, 0xFF),
+    sel_bd: egui::Color32::from_rgb(0x25, 0x63, 0xEB),
+    hover_bg: egui::Color32::from_rgba_premultiplied(15, 23, 42, 10),
     modal_bg: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    modal_bd: egui::Color32::from_rgb(0xD5, 0xD9, 0xE6),
-    scrim: egui::Color32::from_rgba_premultiplied(0, 0, 0, 90),
-    bar_bd: egui::Color32::from_rgba_premultiplied(2, 3, 5, 30),
-    track: egui::Color32::from_rgb(0xDD, 0xE1, 0xEC),
-    notice: egui::Color32::from_rgb(0xB0, 0x4A, 0x08),
+    modal_bd: egui::Color32::from_rgb(0xD8, 0xE0, 0xEC),
+    scrim: egui::Color32::from_rgba_premultiplied(15, 23, 42, 85),
+    bar_bd: egui::Color32::from_rgba_premultiplied(15, 23, 42, 24),
+    track: egui::Color32::from_rgb(0xE2, 0xE8, 0xF0),
+    notice: egui::Color32::from_rgb(0x03, 0x69, 0xA1),
     dm_card: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    dm_line: egui::Color32::from_rgb(0xE2, 0xE8, 0xF0),
-    dm_box_bd: egui::Color32::from_rgb(0xC7, 0xD2, 0xE1),
-    dm_txt: egui::Color32::from_rgb(0x1E, 0x29, 0x3B),
+    dm_line: egui::Color32::from_rgb(0xF1, 0xF5, 0xF9),
+    dm_box_bd: egui::Color32::from_rgb(0xCB, 0xD5, 0xE1),
+    dm_txt: egui::Color32::from_rgb(0x0F, 0x17, 0x2A),
     dm_dim: egui::Color32::from_rgb(0x64, 0x74, 0x8B),
-    dm_hover: egui::Color32::from_rgb(0xEF, 0xF3, 0xFA),
-    dm_hover2: egui::Color32::from_rgb(0xE1, 0xE8, 0xF2),
-    dm_trough: egui::Color32::from_rgb(0xE8, 0xED, 0xF4),
-    dm_lbl: egui::Color32::from_rgb(0x5A, 0x68, 0x7E),
-    dm_head: egui::Color32::from_rgb(0x7C, 0x89, 0x9C),
-    dm_warn: egui::Color32::from_rgb(0xC0, 0x39, 0x0B),
+    dm_hover: egui::Color32::from_rgb(0xF1, 0xF5, 0xF9),
+    dm_hover2: egui::Color32::from_rgb(0xE2, 0xE8, 0xF0),
+    dm_trough: egui::Color32::from_rgb(0xF1, 0xF5, 0xF9),
+    dm_lbl: egui::Color32::from_rgb(0x47, 0x55, 0x69),
+    dm_head: egui::Color32::from_rgb(0x64, 0x74, 0x8B),
+    dm_warn: egui::Color32::from_rgb(0xDC, 0x26, 0x26),
     cg_bg: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    cg_bd: egui::Color32::from_rgb(0xD2, 0xD6, 0xDF),
-    cg_txt: egui::Color32::from_rgb(0x20, 0x24, 0x33),
-    cg_dim: egui::Color32::from_rgb(0x6B, 0x72, 0x80),
-    cg_ctl: egui::Color32::from_rgb(0x8A, 0x90, 0x9E),
-    cg_box_bg: egui::Color32::from_rgb(0xF5, 0xF6, 0xFA),
-    cg_box_bd: egui::Color32::from_rgb(0xCF, 0xD4, 0xDE),
-    cg_btn_bd: egui::Color32::from_rgb(0xC3, 0xC8, 0xD4),
-    cg_box_txt: egui::Color32::from_rgb(0x2E, 0x33, 0x40),
-    cg_hover: egui::Color32::from_rgb(0xE9, 0xEC, 0xF3),
-    glass_panel: egui::Color32::from_rgba_premultiplied(221, 222, 225, 230),
-    glass_surface: egui::Color32::from_rgba_premultiplied(240, 240, 240, 240),
-    glass_hover: egui::Color32::from_rgba_premultiplied(226, 229, 235, 245),
-    glass_bd: egui::Color32::from_rgb(0xd5, 0xd9, 0xe6),
-    glass_highlight: egui::Color32::from_rgba_premultiplied(120, 120, 120, 120),
-    glass_shadow: egui::Color32::from_rgba_premultiplied(0, 0, 0, 40),
+    cg_bd: egui::Color32::from_rgb(0xD8, 0xE0, 0xEC),
+    cg_txt: egui::Color32::from_rgb(0x0F, 0x17, 0x2A),
+    cg_dim: egui::Color32::from_rgb(0x64, 0x74, 0x8B),
+    cg_ctl: egui::Color32::from_rgb(0x64, 0x74, 0x8B),
+    cg_box_bg: egui::Color32::from_rgb(0xF8, 0xFA, 0xFC),
+    cg_box_bd: egui::Color32::from_rgb(0xCB, 0xD5, 0xE1),
+    cg_btn_bd: egui::Color32::from_rgb(0xCB, 0xD5, 0xE1),
+    cg_box_txt: egui::Color32::from_rgb(0x0F, 0x17, 0x2A),
+    cg_hover: egui::Color32::from_rgb(0xEB, 0xF0, 0xF7),
+    glass_panel: egui::Color32::from_rgba_premultiplied(248, 250, 252, 245),
+    glass_surface: egui::Color32::from_rgba_premultiplied(255, 255, 255, 248),
+    glass_hover: egui::Color32::from_rgba_premultiplied(235, 243, 255, 250),
+    glass_bd: egui::Color32::from_rgb(0xD8, 0xE0, 0xEC),
+    glass_highlight: egui::Color32::from_rgba_premultiplied(255, 255, 255, 160),
+    glass_shadow: egui::Color32::from_rgba_premultiplied(15, 23, 42, 42),
 };
 
 thread_local! {
@@ -313,11 +313,11 @@ fn visuals_dark(p: &Palette) -> egui::Visuals {
     v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, p.dim);
 
     v.widgets.hovered.bg_fill = p.surface_lt;
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x44, 0x44, 0x44));
-    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, p.modal_bd);
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, p.txt);
 
-    v.widgets.active.bg_fill = p.track;
-    v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+    v.widgets.active.bg_fill = p.sel_bg;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.primary);
     v.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
 
     v.widgets.open.bg_fill = p.surface_lt;
@@ -508,10 +508,22 @@ pub(crate) const MI_SCHEDULE: &str = "\u{e8b5}";
 pub(crate) const MI_CHECK_CIRCLE: &str = "\u{e86c}";
 /// Outlined circle with a play mark (toolbar "Resume").
 pub(crate) const MI_PLAY_CIRCLE: &str = "\u{e039}";
-/// Filled circle with pause bars (toolbar "Stop All").
-pub(crate) const MI_PAUSE_CIRCLE: &str = "\u{e035}";
-/// Outlined circle with pause bars (toolbar "Stop").
-pub(crate) const MI_STOP_CIRCLE: &str = "\u{e1a2}";
+/// Outlined circle with pause bars (toolbar "Pause").
+pub(crate) const MI_PAUSE_CIRCLE: &str = "\u{e036}";
+/// Distinct stop circle icon (toolbar "Stop All").
+pub(crate) const MI_STOP_CIRCLE: &str = "\u{ef71}";
+/// Clean outline trash icon (toolbar "Delete").
+pub(crate) const MI_DELETE_OUTLINE: &str = "\u{e92e}";
+/// Clean monitor + play icon (toolbar "Video").
+pub(crate) const MI_ONDEMAND_VIDEO: &str = "\u{e63a}";
+/// Clean bulleted queue list icon (toolbar "Queues").
+pub(crate) const MI_LIST_BULLETED: &str = "\u{e241}";
+/// Outlined check circle (sidebar "Finished").
+pub(crate) const MI_CHECK_OUTLINE: &str = "\u{e92d}";
+/// Outlined error circle (sidebar "Failed").
+pub(crate) const MI_ERROR_OUTLINE: &str = "\u{e001}";
+/// Download arrow onto tray (sidebar "Downloading").
+pub(crate) const MI_DOWNLOAD_ARROW: &str = "\u{f090}";
 /// Three equal rules (toolbar "Open Queue").
 pub(crate) const MI_REORDER: &str = "\u{e8fe}";
 /// Slider rules (toolbar "Settings").
@@ -699,51 +711,50 @@ fn side_nav_row(
     label: &str,
     count: Option<usize>,
     dot: bool,
-    key: &str,
+    _key: &str,
 ) -> egui::Rect {
-    const H: f32 = 24.0;
+    const H: f32 = 30.0;
     let w = ui.available_width().max(40.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, H), egui::Sense::hover());
     let p = ui.painter();
-    // Highlight inset by a pixel top and bottom: the rows sit flush (no item
-    // spacing) so the visual rhythm still reads as the concept's 2px gap.
-    let hl = rect.shrink2(egui::vec2(0.0, 1.0));
+    let hl = rect.shrink2(egui::vec2(0.0, 1.5));
+    let hov = man.hover(&rect);
     if selected {
-        p.rect(
-            hl,
-            4.0,
-            pl().glass_hover,
-            egui::Stroke::new(1.0_f32, pl().glass_bd),
-            egui::StrokeKind::Inside,
-        );
-        // Crisp 2px vertical accent indicator on active nav item
+        p.rect_filled(hl, 5.0, wash(pl().primary, 28));
+        // Fluent electric-blue left accent bar
         p.rect_filled(
             egui::Rect::from_min_max(
-                egui::pos2(hl.min.x + 1.0, hl.min.y + 4.0),
-                egui::pos2(hl.min.x + 3.0, hl.max.y - 4.0),
+                egui::pos2(hl.min.x + 1.0, hl.min.y + 5.0),
+                egui::pos2(hl.min.x + 3.5, hl.max.y - 5.0),
             ),
-            1.0,
-            pl().txt,
+            1.25,
+            pl().primary,
         );
-    } else if man.hover(&rect) {
-        p.rect_filled(hl, 4.0, pl().hover_bg);
+    } else if hov {
+        p.rect_filled(hl, 5.0, pl().surface_lt);
     }
-    let fg = if selected { pl().txt } else { pl().dim.gamma_multiply(1.18) };
+    let fg = if selected || hov { pl().txt } else { pl().dim };
+    let icon_col = if selected { pl().secondary } else { fg };
     if dot {
         p.circle_filled(
-            egui::pos2(rect.min.x + 15.0, rect.center().y),
+            egui::pos2(rect.min.x + 17.0, rect.center().y),
             3.5,
             pl().success,
         );
     } else {
-        let _ = icon;
-        line_icon(p, egui::pos2(rect.min.x + 15.0, rect.center().y), 14.5, key, fg);
+        p.text(
+            egui::pos2(rect.min.x + 17.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            icon.to_string(),
+            crate::fonts::icon(16.0),
+            icon_col,
+        );
     }
     p.text(
-        egui::pos2(rect.min.x + 30.0, rect.center().y),
+        egui::pos2(rect.min.x + 34.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label.to_string(),
-        egui::FontId::proportional(11.5),
+        if selected { crate::fonts::semi(12.0) } else { egui::FontId::proportional(12.0) },
         fg,
     );
     if let Some(n) = count {
@@ -752,7 +763,7 @@ fn side_nav_row(
             egui::Align2::RIGHT_CENTER,
             n.to_string(),
             egui::FontId::proportional(10.5),
-            if selected { pl().txt } else { pl().dim },
+            if selected { pl().secondary } else if n > 0 { pl().dim } else { pl().dim.gamma_multiply(0.55) },
         );
     }
     rect
@@ -820,20 +831,15 @@ fn status_bar_at(p: &egui::Painter, rect: egui::Rect, text: &str, frac: f32, col
     }
 }
 
-/// Crisp, restrained inline status indicator (sharp 3px dot + clean label,
-/// subtle 4px micro-tag — zero bloated pill bubbles).
+/// Crisp inline status indicator (colored dot + semibold label — no pill bubbles).
 fn status_dot_at(p: &egui::Painter, rect: egui::Rect, text: &str, color: egui::Color32) {
-    let font = egui::FontId::proportional(10.5);
-    let shown = truncate_to_width(p, text, font.clone(), color, (rect.width() - 28.0).max(12.0));
+    let font = crate::fonts::semi(11.0);
+    let shown = truncate_to_width(p, text, font.clone(), color, (rect.width() - 24.0).max(12.0));
     let tw = p.layout_no_wrap(shown.clone(), font.clone(), color).size().x;
-    let pw = (tw + 22.0).min(rect.width() - 8.0).max(24.0);
-    let ph = 20.0;
-    let pr = egui::Rect::from_center_size(rect.center(), egui::vec2(pw, ph));
-    let bg = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 16);
-    p.rect_filled(pr, 4.0, bg);
-    let x0 = pr.min.x + 8.5;
-    p.circle_filled(egui::pos2(x0, pr.center().y), 2.5, color);
-    p.text(egui::pos2(x0 + 7.0, pr.center().y), egui::Align2::LEFT_CENTER, shown, font, color);
+    let total_w = (tw + 14.0).min(rect.width() - 8.0);
+    let x0 = rect.center().x - total_w / 2.0 + 3.0;
+    p.circle_filled(egui::pos2(x0, rect.center().y), 3.0, color);
+    p.text(egui::pos2(x0 + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, shown, font, color);
 }
 
 /// Small rounded status badge, painted into an explicit rect (no cursor use).
@@ -867,22 +873,21 @@ fn status_pill_at(p: &egui::Painter, rect: egui::Rect, text: &str, color: egui::
     );
 }
 
-/// Manual checkbox (paint only; input via manual routing).
+/// Manual checkbox (Fluent electric-blue checked fill + crisp white tick).
 fn paint_check(p: &egui::Painter, rect: egui::Rect, checked: bool, hov: bool) {
-    let dark = pl().txt.r() > 128;
     let box_fill = if checked {
-        if dark { egui::Color32::from_rgb(0xf4, 0xf4, 0xf6) } else { egui::Color32::from_rgb(0x14, 0x16, 0x1f) }
+        pl().primary
     } else if hov {
-        pl().hover_bg
+        pl().surface_lt
     } else {
         egui::Color32::TRANSPARENT
     };
     let box_stroke = if checked {
-        box_fill
+        pl().primary
     } else if hov {
         pl().txt
     } else {
-        pl().dim.gamma_multiply(0.85)
+        pl().dim.gamma_multiply(0.75)
     };
     p.rect_filled(rect, 3.5, box_fill);
     p.rect_stroke(
@@ -892,7 +897,7 @@ fn paint_check(p: &egui::Painter, rect: egui::Rect, checked: bool, hov: bool) {
         egui::StrokeKind::Inside,
     );
     if checked {
-        let tick = if dark { egui::Color32::from_rgb(0x09, 0x0b, 0x10) } else { egui::Color32::WHITE };
+        let tick = egui::Color32::WHITE;
         let c = rect.center();
         p.line_segment(
             [c + egui::vec2(-3.5, 0.0), c + egui::vec2(-1.0, 2.5)],
@@ -1020,14 +1025,14 @@ fn msection(ui: &mut egui::Ui, text: &str) {
 fn mfield(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, width: f32) -> egui::Rect {
     let focus = ui.memory(|m| m.has_focus(egui::Id::new(id)));
     let stroke_col = if focus {
-        pl().txt
+        pl().primary
     } else {
         pl().dm_box_bd
     };
     egui::Frame::new()
-        .fill(pl().surface)
+        .fill(pl().dm_trough)
         .stroke(egui::Stroke::new(1.0_f32, stroke_col))
-        .corner_radius(8.0)
+        .corner_radius(6.0)
         .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
             mtext_bare(ui, id, text, hint, (width - 22.0).max(40.0), egui::FontId::proportional(12.5))
@@ -1036,34 +1041,22 @@ fn mfield(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, width: f32
         .rect
 }
 
-/// A pill that is either picked (accent) or not.
+/// Crisp Fluent toggle chip (5px radius, electric-blue active state).
 fn mchip(ui: &mut egui::Ui, man: &ManState, label: &str, selected: bool) -> egui::Rect {
-    let font = egui::FontId::proportional(12.0);
-    let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), pl().txt).size().x + 24.0;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::hover());
+    let font = egui::FontId::proportional(11.5);
+    let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), pl().txt).size().x + 20.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
     let p = ui.painter();
     let hov = man.hover(&rect);
     let (fill, stroke, col) = if selected {
-        (
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-            egui::Color32::WHITE,
-            egui::Color32::WHITE,
-        )
+        (wash(pl().primary, 32), pl().primary, pl().txt)
     } else if hov {
-        (
-            pl().glass_hover,
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24),
-            pl().txt,
-        )
+        (pl().surface_lt, pl().modal_bd, pl().txt)
     } else {
-        (
-            pl().surface,
-            pl().card_bd,
-            pl().dim,
-        )
+        (pl().surface, pl().card_bd, pl().dim)
     };
-    p.rect_filled(rect, 14.0, fill);
-    p.rect_stroke(rect, 14.0, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
+    p.rect_filled(rect, 5.0, fill);
+    p.rect_stroke(rect, 5.0, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
     p.text(rect.center(), egui::Align2::CENTER_CENTER, label, font, col);
     rect
 }
@@ -1078,44 +1071,37 @@ fn mbutton(
 ) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let p = ui.painter();
-    let dark = pl().txt.r() > 128;
     let hov = man.hover(&rect);
     let text_col = if primary {
-        let fill = if dark {
-            if hov { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xec, 0xef, 0xf4) }
-        } else if hov {
-            egui::Color32::from_rgb(0x24, 0x28, 0x36)
+        let fill = if hov {
+            egui::Color32::from_rgb(0x3b, 0x82, 0xf6)
         } else {
-            egui::Color32::from_rgb(0x11, 0x13, 0x1c)
+            egui::Color32::from_rgb(0x25, 0x63, 0xeb)
         };
-        let stroke_color = if dark {
-            egui::Color32::WHITE
+        let stroke_color = if hov {
+            egui::Color32::from_rgb(0x60, 0xa5, 0xfa)
         } else {
-            egui::Color32::from_rgb(0x2a, 0x30, 0x40)
+            egui::Color32::from_rgb(0x3b, 0x82, 0xf6)
         };
-        p.rect_filled(rect, 5.0, fill);
+        p.rect_filled(rect, 6.0, fill);
         p.rect_stroke(
             rect,
-            5.0,
+            6.0,
             egui::Stroke::new(1.0_f32, stroke_color),
             egui::StrokeKind::Inside,
         );
-        if dark {
-            egui::Color32::from_rgb(0x09, 0x0b, 0x10)
-        } else {
-            egui::Color32::WHITE
-        }
+        egui::Color32::WHITE
     } else {
         let fill = if hov { pl().surface_lt } else { pl().surface };
         let stroke_color = if hov {
-            mix(pl().modal_bd, pl().txt, 0.28)
+            mix(pl().modal_bd, pl().txt, 0.25)
         } else {
             pl().modal_bd
         };
-        p.rect_filled(rect, 5.0, fill);
+        p.rect_filled(rect, 6.0, fill);
         p.rect_stroke(
             rect,
-            5.0,
+            6.0,
             egui::Stroke::new(1.0_f32, stroke_color),
             egui::StrokeKind::Inside,
         );
@@ -1163,35 +1149,25 @@ fn about_btn(
     let (fill, stroke_col, fg) = if primary {
         if hov {
             (
-                egui::Color32::from_rgb(0x28, 0x28, 0x28),
-                egui::Color32::from_rgb(0x48, 0x48, 0x48),
+                egui::Color32::from_rgb(0x3b, 0x82, 0xf6),
+                egui::Color32::from_rgb(0x60, 0xa5, 0xfa),
                 egui::Color32::WHITE,
             )
         } else {
             (
-                egui::Color32::from_rgb(0x1c, 0x1c, 0x1c),
-                egui::Color32::from_rgb(0x2e, 0x2e, 0x2e),
+                egui::Color32::from_rgb(0x25, 0x63, 0xeb),
+                egui::Color32::from_rgb(0x3b, 0x82, 0xf6),
                 egui::Color32::WHITE,
             )
         }
+    } else if hov {
+        (pal.surface_lt, pal.modal_bd, pal.txt)
     } else {
-        if hov {
-            (
-                egui::Color32::from_rgb(0x1c, 0x1c, 0x1c),
-                egui::Color32::from_rgb(0x38, 0x38, 0x38),
-                egui::Color32::WHITE,
-            )
-        } else {
-            (
-                egui::Color32::from_rgb(0x11, 0x11, 0x11),
-                egui::Color32::from_rgb(0x29, 0x29, 0x29),
-                pal.dim,
-            )
-        }
+        (pal.surface, pal.card_bd, pal.dim)
     };
     p.rect(
         rect,
-        8.0,
+        6.0,
         fill,
         egui::Stroke::new(1.0_f32, stroke_col),
         egui::StrokeKind::Inside,
@@ -1406,8 +1382,8 @@ fn dp_button(ui: &mut egui::Ui, man: &ManState, label: &str, primary: bool) -> e
     let hovered = man.hover(&rect);
     let p = ui.painter();
     if primary {
-        let bg = if hovered { egui::Color32::from_rgb(0x28, 0x28, 0x28) } else { egui::Color32::from_rgb(0x1c, 0x1c, 0x1c) };
-        let stroke_color = if hovered { egui::Color32::from_rgb(0x4a, 0x4a, 0x4a) } else { egui::Color32::from_rgb(0x38, 0x38, 0x38) };
+        let bg = if hovered { egui::Color32::from_rgb(0x3b, 0x82, 0xf6) } else { egui::Color32::from_rgb(0x25, 0x63, 0xeb) };
+        let stroke_color = if hovered { egui::Color32::from_rgb(0x60, 0xa5, 0xfa) } else { egui::Color32::from_rgb(0x3b, 0x82, 0xf6) };
         p.rect_filled(rect, 6.0, bg);
         p.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, stroke_color), egui::StrokeKind::Inside);
     } else {
@@ -1917,30 +1893,32 @@ fn cat_tint(cat: &str) -> egui::Color32 {
 }
 
 fn name_cell(p: &egui::Painter, rect: egui::Rect, icon: &str, fname: &str, cat: &str) {
-    let _ = icon;
     let tint = cat_tint(cat);
     let badge = egui::Rect::from_center_size(
-        egui::pos2(rect.min.x + 19.0, rect.center().y),
-        egui::vec2(23.0, 23.0),
+        egui::pos2(rect.min.x + 20.0, rect.center().y),
+        egui::vec2(26.0, 26.0),
     );
-    p.rect(
+    p.rect_filled(
         badge,
-        4.0,
-        egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 18),
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 36)),
-        egui::StrokeKind::Inside,
+        6.0,
+        egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 22),
     );
-    line_icon(p, badge.center(), 14.0, cat, tint);
-    let tx = rect.min.x + 38.0;
-    let max_tw = (rect.max.x - 8.0 - tx).max(20.0);
-    let name = truncate_to_width(p, fname, egui::FontId::proportional(12.0), pl().txt, max_tw);
-    // The file name may be in any script, so it is drawn shaped.
+    p.text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        icon.to_string(),
+        crate::fonts::icon(16.0),
+        tint,
+    );
+    let tx = rect.min.x + 42.0;
+    let max_tw = (rect.max.x - 10.0 - tx).max(20.0);
+    let name = truncate_to_width(p, fname, egui::FontId::proportional(12.5), pl().txt, max_tw);
     crate::shaped::draw(
         p,
         egui::pos2(tx, rect.center().y),
         egui::Align2::LEFT_CENTER,
         &name,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(12.5),
         pl().txt,
     );
 }
@@ -1980,9 +1958,9 @@ fn dragged_width(col: SortCol, start_w: f32, dx: f32) -> f32 {
 }
 
 /// Uniform toolbar metrics: every action button shares one height.
-const TOOL_H: f32 = 30.0;
-/// Gap between toolbar buttons (`.toolbar { gap: 4px }`).
-const TOOL_GAP: f32 = 4.0;
+const TOOL_H: f32 = 32.0;
+/// Gap between toolbar buttons.
+const TOOL_GAP: f32 = 5.0;
 
 /// Toolbar button: icon above label, content-sized width, uniform height.
 /// Manual-input version: reserves space, paints (hover from caller),
@@ -2002,38 +1980,50 @@ fn tool_button(
     enabled: bool,
     tip: &str,
 ) -> egui::Rect {
-    // Icon beside the label, 32 px tall; an empty label makes an icon-only
-    // square (Settings at the far end).
     let font = egui::FontId::proportional(12.0);
     let label_w = if label.is_empty() {
         0.0
     } else {
         ui.painter().layout_no_wrap(label.to_owned(), font.clone(), pl().txt).size().x
     };
-    let w = if label.is_empty() { TOOL_H } else { 10.0 + 16.0 + 7.0 + label_w + 12.0 };
+    let w = if label.is_empty() { TOOL_H } else { 10.0 + 16.0 + 6.0 + label_w + 12.0 };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, TOOL_H), egui::Sense::hover());
     let hov = enabled && man.hover(&rect);
     let p = ui.painter();
+    let is_del = icon == MI_DELETE_OUTLINE;
+    let is_vid = icon == MI_ONDEMAND_VIDEO;
     if hov {
-        p.rect_filled(rect, 5.0, pl().glass_hover);
-        p.rect_stroke(
-            rect,
-            5.0,
-            egui::Stroke::new(1.0_f32, pl().card_bd),
-            egui::StrokeKind::Inside,
-        );
+        let fill = if is_del { wash(pl().error, 26) } else { pl().surface_lt };
+        let bd = if is_del { wash(pl().error, 85) } else { pl().card_bd };
+        p.rect_filled(rect, 6.0, fill);
+        p.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
     }
     let c = if !enabled {
-        pl().dim.gamma_multiply(0.55)
+        pl().dim.gamma_multiply(0.45)
+    } else if hov && is_del {
+        pl().error
     } else if hov {
         pl().txt
     } else {
-        pl().txt.gamma_multiply(0.78)
+        pl().dim.gamma_multiply(1.15)
+    };
+    let ic = if !enabled {
+        c
+    } else if is_vid && !hov {
+        pl().secondary
+    } else {
+        c
     };
     if label.is_empty() {
-        line_icon(p, rect.center(), 15.0, icon, c);
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, icon.to_string(), crate::fonts::icon(17.5), ic);
     } else {
-        line_icon(p, egui::pos2(rect.min.x + 17.0, rect.center().y), 14.5, icon, c);
+        p.text(
+            egui::pos2(rect.min.x + 17.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            icon.to_string(),
+            crate::fonts::icon(16.5),
+            ic,
+        );
         p.text(
             egui::pos2(rect.min.x + 31.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -2046,7 +2036,7 @@ fn tool_button(
         egui::Tooltip::always_open(
             ui.ctx().clone(),
             ui.layer_id(),
-            ui.id().with(("toolbar_tip", label)),
+            ui.id().with(("toolbar_tip", icon, label)),
             egui::PopupAnchor::Pointer,
         )
         .gap(12.0)
@@ -2057,19 +2047,14 @@ fn tool_button(
     rect
 }
 
-/// Add-URL button: the same metrics and the same hover-only wash as the other
-/// toolbar buttons. When a download link is sitting on the clipboard it lights
-/// up in the accent colour (a soft breathing tint) so the user knows where to
-/// click, instead of a banner pushing the list down.
+/// Primary Electric-Blue Fluent CTA ("+ Add URL").
 fn add_url_button(ui: &mut egui::Ui, man: &ManState, hot: bool) -> egui::Rect {
     let label = crate::i18n::t("Add URL").to_string();
-    let font = egui::FontId::proportional(12.0);
+    let font = crate::fonts::semi(12.0);
     let label_w = ui.painter().layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE).size().x;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0 + 16.0 + 7.0 + label_w + 14.0, TOOL_H), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0 + 16.0 + 6.0 + label_w + 14.0, TOOL_H), egui::Sense::hover());
     let hov = man.hover(&rect);
     let p = ui.painter();
-    // A link waiting on the clipboard: a soft ring breathes around the
-    // button for the first seconds, then stays as a steady outline.
     if hot {
         let now = ui.input(|i| i.time);
         let since_id = egui::Id::new("add_url_hot_since");
@@ -2077,44 +2062,41 @@ fn add_url_button(ui: &mut egui::Ui, man: &ManState, hot: bool) -> egui::Rect {
         let animate = now - since < 6.0;
         let pulse = if animate { 0.5 + 0.5 * ((now as f32) * 2.6).sin() } else { 0.6 };
         if animate {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(70));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
         }
         p.rect_stroke(
             rect.expand(2.0),
-            6.0,
-            egui::Stroke::new(1.8_f32, pl().primary.gamma_multiply(0.25 + 0.45 * pulse)),
+            7.0,
+            egui::Stroke::new(2.0_f32, pl().secondary.gamma_multiply(0.30 + 0.50 * pulse)),
             egui::StrokeKind::Outside,
         );
     } else {
         ui.ctx().data_mut(|d| d.remove::<f64>(egui::Id::new("add_url_hot_since")));
     }
-    // Crisp high-contrast monochrome primary CTA (sharp 5px desktop radius)
-    let dark = pl().txt.r() > 128;
-    let fill = if dark {
-        if hov { egui::Color32::WHITE } else { egui::Color32::from_rgb(0xee, 0xf2, 0xf6) }
-    } else if hov {
-        egui::Color32::from_rgb(0x24, 0x28, 0x36)
+    let fill = if hov {
+        egui::Color32::from_rgb(0x3b, 0x82, 0xf6)
     } else {
-        egui::Color32::from_rgb(0x11, 0x13, 0x1c)
+        egui::Color32::from_rgb(0x25, 0x63, 0xeb)
     };
-    let border = if dark {
-        egui::Color32::WHITE
+    let border = if hov {
+        egui::Color32::from_rgb(0x60, 0xa5, 0xfa)
     } else {
-        egui::Color32::from_rgb(0x26, 0x2b, 0x38)
+        egui::Color32::from_rgb(0x3b, 0x82, 0xf6)
     };
-    p.rect(rect, 5.0, fill, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-    let c = if dark {
-        egui::Color32::from_rgb(0x09, 0x0b, 0x10)
-    } else {
-        egui::Color32::WHITE
-    };
-    line_icon(p, egui::pos2(rect.min.x + 19.0, rect.center().y), 14.0, "tool_add", c);
+    p.rect(rect, 6.0, fill, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    p.text(
+        egui::pos2(rect.min.x + 19.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        MI_ADD.to_string(),
+        crate::fonts::icon(17.0),
+        egui::Color32::WHITE,
+    );
     p.text(
         egui::pos2(rect.min.x + 33.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        crate::fonts::semi(12.0),
-        c,
+        font,
+        egui::Color32::WHITE,
     );
     if hov {
         egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.id().with("toolbar_tip_add_url"), egui::PopupAnchor::Pointer)
@@ -2199,16 +2181,9 @@ impl SortCol {
             _ => None,
         }
     }
-    /// Crisp vector icon key for centred table headers.
+    /// Clean text-only Fluent column headers (zero noisy header icons).
     fn icon(&self) -> Option<&'static str> {
-        match self {
-            SortCol::Size => Some("col_size"),
-            SortCol::Status => Some("col_status"),
-            SortCol::Speed => Some("col_speed"),
-            SortCol::Eta => Some("col_eta"),
-            SortCol::Date => Some("col_date"),
-            SortCol::Name => None,
-        }
+        None
     }
     fn title(&self) -> &'static str {
         match self {
@@ -7452,9 +7427,9 @@ impl eframe::App for CraftApp {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         egui::TopBottomPanel::top("titlebar")
             .exact_height(TB_H)
-            .frame(egui::Frame::new().fill(pl().bg).inner_margin(egui::Margin {
-                left: 12,
-                right: 8,
+            .frame(egui::Frame::new().fill(pl().header_bg).inner_margin(egui::Margin {
+                left: 14,
+                right: 10,
                 top: 0,
                 bottom: 0,
             }))
@@ -7464,6 +7439,11 @@ impl eframe::App for CraftApp {
                     egui::Sense::hover(),
                 );
                 let p = ui.painter().clone();
+                p.hline(
+                    (bar.left() - 14.0)..=(bar.right() + 10.0),
+                    bar.bottom() - 0.5,
+                    egui::Stroke::new(1.0_f32, pl().card_bd),
+                );
                 let cy = bar.center().y;
                 // Interactive children: a press on one of these must never
                 // turn into a window drag.
@@ -7634,67 +7614,50 @@ impl eframe::App for CraftApp {
                     right = chip.left() - 8.0;
                 }
 
-                // ---- search: a round magnifier at rest; pointing at it opens
-                // the box with the cursor in it, leaving it closes it again
-                // (it stays open while it holds a search) ----
-                const SEARCH_W: f32 = 176.0;
+                // ---- always-visible sleek inline search box (Fluent / Linear) ----
                 let search_id = egui::Id::new("search");
                 let focused = ui.memory(|m| m.has_focus(search_id));
-                // Hover on the open box's whole width while it is open, so
-                // the pointer can move onto the text without closing it.
-                let open_w = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("search_w"))).unwrap_or(28.0);
-                let hot = egui::Rect::from_min_size(egui::pos2(right - open_w, cy - 14.0), egui::vec2(open_w, 28.0));
-                let hov = self.man.hover(&hot);
-                let open = hov || !self.search.is_empty();
-                let t = ctx.animate_bool_with_time(egui::Id::new("search_open"), open, 0.18);
-                let w = 28.0 + t * (SEARCH_W - 28.0);
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("search_w"), w));
-                if open && !focused && t > 0.6 {
-                    ui.memory_mut(|m| m.request_focus(search_id));
-                } else if !open && focused && t < 0.4 {
-                    ui.memory_mut(|m| m.surrender_focus(search_id));
-                }
+                let search_w = ((right - x - 20.0).min(210.0)).max(110.0);
                 let pill = egui::Rect::from_min_size(
-                    egui::pos2(right - w, cy - 13.0),
-                    egui::vec2(w, 26.0),
+                    egui::pos2(right - search_w, cy - 13.5),
+                    egui::vec2(search_w, 27.0),
                 );
+                let hov = self.man.hover(&pill);
                 p.rect(
                     pill,
-                    5.0,
-                    wash(pl().txt, if focused { 14 } else if hov { 16 } else { 9 }),
+                    6.0,
+                    if focused { pl().dm_trough } else if hov { pl().surface_lt } else { pl().surface },
                     egui::Stroke::new(
                         1.0_f32,
                         if focused { pl().primary } else { pl().card_bd },
                     ),
                     egui::StrokeKind::Inside,
                 );
-                line_icon(
-                    &p,
-                    egui::pos2(pill.left() + 14.0 + 1.5 * t, cy),
-                    13.0,
-                    "tool_search",
-                    if hov || focused { pl().txt } else { pl().dim },
+                p.text(
+                    egui::pos2(pill.left() + 14.0, cy),
+                    egui::Align2::CENTER_CENTER,
+                    MI_SEARCH.to_string(),
+                    crate::fonts::icon(15.0),
+                    if focused { pl().secondary } else if hov { pl().txt } else { pl().dim },
                 );
-                if t > 0.35 {
-                    let inner = egui::Rect::from_min_max(
-                        egui::pos2(pill.left() + 30.0, pill.top() + 4.0),
-                        egui::pos2(pill.right() - 10.0, pill.bottom() - 4.0),
-                    );
-                    let mut fui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(inner)
-                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    );
-                    fui.set_clip_rect(inner);
-                    mtext_bare(
-                        &mut fui,
-                        "search",
-                        &mut self.search,
-                        "Search in the List",
-                        inner.width(),
-                        crate::fonts::reg(10.5),
-                    );
-                }
+                let inner = egui::Rect::from_min_max(
+                    egui::pos2(pill.left() + 28.0, pill.top() + 3.0),
+                    egui::pos2(pill.right() - 8.0, pill.bottom() - 3.0),
+                );
+                let mut fui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                fui.set_clip_rect(inner);
+                mtext_bare(
+                    &mut fui,
+                    "search",
+                    &mut self.search,
+                    "Search downloads…",
+                    inner.width(),
+                    crate::fonts::reg(11.0),
+                );
                 self.hits.push((HitKind::Field("search"), pill));
                 live.push(pill);
 
@@ -7736,289 +7699,253 @@ impl eframe::App for CraftApp {
         // side panel so it spans the whole window instead of only the
         // workspace's column.
         egui::TopBottomPanel::bottom("statusbar")
-            .frame(egui::Frame::new().fill(pl().bg).inner_margin(egui::Margin {
+            .exact_height(28.0)
+            .frame(egui::Frame::new().fill(pl().header_bg).inner_margin(egui::Margin {
                 left: 14,
                 right: 14,
-                top: 4,
-                bottom: 5,
+                top: 0,
+                bottom: 0,
             }))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let active = self.tasks.len();
-                    let total = self.downloads.len();
-                    let total_speed: f64 = self.downloads.iter().map(|d| d.speed_bps).sum();
-                    ui.label(
-                        egui::RichText::new(format!("{active} downloading · {total} in list"))
-                            .size(10.5)
-                            .color(pl().dim),
-                    );
-                    if total_speed > 0.0 {
+                let r = ui.max_rect();
+                ui.painter().hline(
+                    (r.left() - 14.0)..=(r.right() + 14.0),
+                    r.top() + 0.5,
+                    egui::Stroke::new(1.0_f32, pl().card_bd),
+                );
+                ui.centered_and_justified(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let active = self.tasks.len();
+                        let total = self.downloads.len();
+                        let total_speed: f64 = self.downloads.iter().map(|d| d.speed_bps).sum();
                         ui.label(
-                            egui::RichText::new(format!("↓ {}", format_speed(total_speed)))
-                                .size(10.5)
-                                .strong()
-                                .color(pl().success),
+                            egui::RichText::new(format!("{active} downloading · {total} in list"))
+                                .size(11.0)
+                                .color(pl().dim),
                         );
-                    }
-                    if let Some(h) = &self.remote_handle {
-                        if h.running.load(Ordering::SeqCst) {
+                        if total_speed > 0.0 {
                             ui.label(
-                                egui::RichText::new(format!("● Remote :{}", h.config.port))
-                                    .size(10.5)
+                                egui::RichText::new(format!("↓ {}", format_speed(total_speed)))
+                                    .size(11.0)
+                                    .strong()
                                     .color(pl().success),
                             );
                         }
-                    }
-                    if self.debrid_cfg.enabled && !self.debrid_cfg.api_key.trim().is_empty() {
-                        ui.label(
-                            egui::RichText::new(format!("✦ {}", self.debrid_cfg.service.label()))
-                                .size(10.5)
-                                .color(egui::Color32::from_rgb(0x38, 0xbd, 0xf8)),
-                        );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (q_txt, q_col) = if self.queue_running {
-                            ("● Queue: running", pl().success)
-                        } else {
-                            ("○ Queue: idle", pl().dim)
-                        };
-                        ui.label(egui::RichText::new(q_txt).size(10.5).color(q_col));
+                        if let Some(h) = &self.remote_handle {
+                            if h.running.load(Ordering::SeqCst) {
+                                ui.label(
+                                    egui::RichText::new(format!("● Remote :{}", h.config.port))
+                                        .size(11.0)
+                                        .color(pl().success),
+                                );
+                            }
+                        }
+                        if self.debrid_cfg.enabled && !self.debrid_cfg.api_key.trim().is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!("✦ {}", self.debrid_cfg.service.label()))
+                                    .size(11.0)
+                                    .color(pl().secondary),
+                            );
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (q_txt, q_col) = if self.queue_running {
+                                ("● Queue: running", pl().success)
+                            } else {
+                                ("○ Queue: idle", pl().dim)
+                            };
+                            ui.label(egui::RichText::new(q_txt).size(11.0).color(q_col));
+                        });
                     });
                 });
             });
 
 
-        // ================= left sidebar (collapsible tree) =================
-        // The concept draws the sidebar as its own bordered card inset from the
-        // window edge (`.sidebar`): scrolling nav rows on top, a ruled footer
-        // pinned to the bottom.
+        // ================= borderless Fluent left sidebar =================
         egui::SidePanel::left("cats")
             .resizable(false)
-            .exact_width(198.0)
+            .exact_width(216.0)
             .frame(
                 egui::Frame::new()
-                    .fill(pl().bg)
+                    .fill(pl().surface)
                     .inner_margin(egui::Margin {
-                        left: 12,
-                        right: 6,
-                        top: 12,
-                        bottom: 12,
+                        left: 10,
+                        right: 10,
+                        top: 10,
+                        bottom: 8,
                     }),
             )
             .show(ctx, |ui| {
-                // The card is built from explicit heights below, so the
-                // style's 10px item spacing must not creep in between the
-                // scroll area and the pinned footer — that made the sidebar
-                // card 12px taller than the download-list card.
                 ui.spacing_mut().item_spacing.y = 0.0;
+                let panel_rect = ui.max_rect();
+                ui.painter().vline(
+                    panel_rect.right() + 9.5,
+                    (panel_rect.top() - 10.0)..=(panel_rect.bottom() + 8.0),
+                    egui::Stroke::new(1.0_f32, pl().card_bd),
+                );
                 let card_h = ui.available_height();
-                let foot_h = 24.0;
-                let pad = 8.0;
-                let list_h = (card_h - pad * 2.0 - foot_h).max(80.0);
-                egui::Frame::new()
-                    .fill(pl().surface)
-                    .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
-                    .corner_radius(RADIUS)
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let cur = self.filter.clone();
-                        let cats: [(&str, &str, &str); 6] = [
-                            ("Image", MI_IMAGE, crate::i18n::t("Pictures")),
-                            ("Video", MI_SLIDESHOW, crate::i18n::t("Videos")),
-                            ("Music", MI_MUSIC, crate::i18n::t("Music")),
-                            ("Document", MI_DOC, crate::i18n::t("Documents")),
-                            ("Compressed", MI_ARCHIVE, crate::i18n::t("Compressed")),
-                            ("Apps", MI_GRID, crate::i18n::t("Apps")),
-                        ];
-                        let statuses: [(&str, &str, &str, usize, bool); 5] = [
-                            ("Downloading", MI_GET_APP, crate::i18n::t("Downloading"), n_active, n_active > 0),
-                            ("Queued", MI_FILTER, crate::i18n::t("Queued"), n_queued, false),
-                            ("Paused", MI_PAUSE, crate::i18n::t("Paused"), n_paused, false),
-                            ("Completed", MI_CHECK_CIRCLE, crate::i18n::t("Finished"), n_done, false),
-                            ("Failed", MI_CANCEL, crate::i18n::t("Failed"), n_failed, false),
-                        ];
-                        egui::ScrollArea::vertical()
-                            .id_salt("side_nav")
-                            .max_height(list_h)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                // Flush rows: the 1px-in highlight inset gives
-                                // the concept's 2px gap without paying for it in
-                                // layout, so the whole tree fits in the card.
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                // Manual rows: paint (+record hit); process_hits
-                                // applies selection. `cur` snapshot avoids
-                                // borrow issues.
-                                let nav = |ui: &mut egui::Ui,
-                                           hits: &mut Vec<(HitKind, egui::Rect)>,
-                                           man: &ManState,
-                                           cur: &str,
-                                           key: &str,
-                                           icon: &str,
-                                           label: &str,
-                                           n: Option<usize>,
-                                           dot: bool| {
-                                    let r = side_nav_row(
+                let foot_h = 28.0;
+                let list_h = (card_h - foot_h).max(80.0);
+                {
+                    let cur = self.filter.clone();
+                    let cats: [(&str, &str, &str); 6] = [
+                        ("Image", MI_IMAGE, crate::i18n::t("Pictures")),
+                        ("Video", MI_ONDEMAND_VIDEO, crate::i18n::t("Videos")),
+                        ("Music", MI_MUSIC, crate::i18n::t("Music")),
+                        ("Document", MI_DOC, crate::i18n::t("Documents")),
+                        ("Compressed", MI_ARCHIVE, crate::i18n::t("Compressed")),
+                        ("Apps", MI_APPS_DOTS, crate::i18n::t("Apps")),
+                    ];
+                    let statuses: [(&str, &str, &str, usize, bool); 5] = [
+                        ("Downloading", MI_DOWNLOAD_ARROW, crate::i18n::t("Downloading"), n_active, n_active > 0),
+                        ("Queued", MI_LIST_BULLETED, crate::i18n::t("Queued"), n_queued, false),
+                        ("Paused", MI_PAUSE_CIRCLE, crate::i18n::t("Paused"), n_paused, false),
+                        ("Completed", MI_CHECK_OUTLINE, crate::i18n::t("Finished"), n_done, false),
+                        ("Failed", MI_ERROR_OUTLINE, crate::i18n::t("Failed"), n_failed, false),
+                    ];
+                    egui::ScrollArea::vertical()
+                        .id_salt("side_nav")
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            let nav = |ui: &mut egui::Ui,
+                                       hits: &mut Vec<(HitKind, egui::Rect)>,
+                                       man: &ManState,
+                                       cur: &str,
+                                       key: &str,
+                                       icon: &str,
+                                       label: &str,
+                                       n: Option<usize>,
+                                       dot: bool| {
+                                let r = side_nav_row(
+                                    ui,
+                                    man,
+                                    cur == key,
+                                    icon,
+                                    label,
+                                    n,
+                                    dot,
+                                    key,
+                                );
+                                hits.push((HitKind::SideRow(key.to_string()), r));
+                            };
+                            nav(
+                                ui,
+                                &mut self.hits,
+                                &self.man,
+                                &cur,
+                                "All",
+                                MI_FOLDER_OPEN,
+                                "All Downloads",
+                                Some(n_all),
+                                false,
+                            );
+                            ui.add_space(10.0);
+                            let hdr =
+                                side_section(ui, &self.man, "Categories", self.cats_open);
+                            self.hits.push((HitKind::SideToggle(0), hdr));
+                            ui.add_space(2.0);
+                            if self.cats_open {
+                                for (key, icon, label) in cats {
+                                    let n = cat_n.get(key).copied().unwrap_or(0);
+                                    nav(
                                         ui,
-                                        man,
-                                        cur == key,
+                                        &mut self.hits,
+                                        &self.man,
+                                        &cur,
+                                        key,
                                         icon,
                                         label,
-                                        n,
-                                        dot,
-                                        key,
-                                    );
-                                    hits.push((HitKind::SideRow(key.to_string()), r));
-                                };
-                                nav(
-                                    ui,
-                                    &mut self.hits,
-                                    &self.man,
-                                    &cur,
-                                    "All",
-                                    MI_APPS_DOTS,
-                                    "All",
-                                    Some(n_all),
-                                    false,
-                                );
-                                ui.add_space(4.0);
-                                let hdr =
-                                    side_section(ui, &self.man, "Categories", self.cats_open);
-                                self.hits.push((HitKind::SideToggle(0), hdr));
-                                if self.cats_open {
-                                    for (key, icon, label) in cats {
-                                        let n = cat_n.get(key).copied().unwrap_or(0);
-                                        nav(
-                                            ui,
-                                            &mut self.hits,
-                                            &self.man,
-                                            &cur,
-                                            key,
-                                            icon,
-                                            label,
-                                            Some(n),
-                                            false,
-                                        );
-                                    }
-                                }
-                                ui.add_space(4.0);
-                                let hdr =
-                                    side_section(ui, &self.man, "Status", self.status_open);
-                                self.hits.push((HitKind::SideToggle(1), hdr));
-                                if self.status_open {
-                                    for (key, icon, label, n, dot) in statuses {
-                                        nav(
-                                            ui,
-                                            &mut self.hits,
-                                            &self.man,
-                                            &cur,
-                                            key,
-                                            icon,
-                                            label,
-                                            Some(n),
-                                            dot,
-                                        );
-                                    }
-                                    // Legacy "Unfinished" view kept reachable
-                                    // (same as Incomplete).
-                                    let r = side_nav_row(
-                                        ui,
-                                        &self.man,
-                                        cur == "Unfinished" || cur == "Incomplete",
-                                        MI_SCHEDULE,
-                                        "Unfinished",
-                                        Some(n_incomplete),
+                                        Some(n),
                                         false,
-                                        "Unfinished",
                                     );
-                                    self.hits
-                                        .push((HitKind::SideRow("Unfinished".to_string()), r));
                                 }
-                            });
-                        // ---- pinned footer (`.sidebar-footer`) ----
-                        let (fr, _) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), foot_h),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().hline(
-                            fr.x_range(),
-                            fr.top() + 0.5,
-                            egui::Stroke::new(1.0_f32, pl().card_bd),
-                        );
-                        ui.painter().text(
-                            egui::pos2(fr.min.x, fr.center().y + 3.0),
-                            egui::Align2::LEFT_CENTER,
-                            if self.stats_line.is_empty() {
-                                format!("{n_active} active · {n_all} total")
-                            } else {
-                                format!("{n_active} active · {n_all} total · {}", self.stats_line)
-                            },
-                            egui::FontId::proportional(10.0),
-                            pl().dim,
-                        );
-                    });
+                            }
+                            ui.add_space(10.0);
+                            let hdr =
+                                side_section(ui, &self.man, "Status", self.status_open);
+                            self.hits.push((HitKind::SideToggle(1), hdr));
+                            ui.add_space(2.0);
+                            if self.status_open {
+                                for (key, icon, label, n, dot) in statuses {
+                                    nav(
+                                        ui,
+                                        &mut self.hits,
+                                        &self.man,
+                                        &cur,
+                                        key,
+                                        icon,
+                                        label,
+                                        Some(n),
+                                        dot,
+                                    );
+                                }
+                                let r = side_nav_row(
+                                    ui,
+                                    &self.man,
+                                    cur == "Unfinished" || cur == "Incomplete",
+                                    MI_SCHEDULE,
+                                    "Unfinished",
+                                    Some(n_incomplete),
+                                    false,
+                                    "Unfinished",
+                                );
+                                self.hits
+                                    .push((HitKind::SideRow("Unfinished".to_string()), r));
+                            }
+                        });
+                    // ---- pinned footer (`.sidebar-footer`) ----
+                    let (fr, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), foot_h),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().hline(
+                        fr.x_range(),
+                        fr.top() + 0.5,
+                        egui::Stroke::new(1.0_f32, pl().card_bd),
+                    );
+                    ui.painter().text(
+                        egui::pos2(fr.min.x + 4.0, fr.center().y + 3.0),
+                        egui::Align2::LEFT_CENTER,
+                        if self.stats_line.is_empty() {
+                            format!("{n_active} active · {n_all} total")
+                        } else {
+                            format!("{n_active} active · {n_all} total · {}", self.stats_line)
+                        },
+                        egui::FontId::proportional(10.5),
+                        pl().dim,
+                    );
+                }
             });
 
-        // ================= main area (toolbar + list, beside the sidebar) =================
-        // The workspace is its own bordered card (`.content-area`), inset by the
-        // same 12px gutter as the sidebar card.
+        // ================= edge-to-edge Fluent main workspace =================
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(pl().bg).inner_margin(egui::Margin {
-                left: 6,
-                right: 12,
-                top: 12,
-                bottom: 12,
-            }))
+            .frame(egui::Frame::new().fill(pl().central_bg).inner_margin(egui::Margin::ZERO))
             .show(ctx, |ui| {
-                let avail = ui.available_size();
-                let (outer, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
-                // One card for the toolbar and the list, a hairline between
-                // them (the toolbar's height is known once it has laid out).
-                ui.painter().rect(
-                    outer,
-                    RADIUS,
-                    pl().central_bg,
-                    egui::Stroke::new(1.0_f32, pl().card_bd),
-                    egui::StrokeKind::Inside,
-                );
-                // Everything below lives inside the cards' 1px border.
-                let mut card = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(outer.shrink(1.0))
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                let ui = &mut card;
-                // The card's vertical rhythm is entirely explicit (the toolbar,
-                // the header band and the rows each place themselves), so the
-                // style's 10px item spacing is switched off here — it used to
-                // add a phantom gap around the column header.
+                let outer = ui.max_rect();
                 ui.spacing_mut().item_spacing.y = 0.0;
-                // ---- toolbar card: Add URL, the actions, Settings ----
-                // Manual routing: paint (+record hit); process_hits acts.
+                // ---- toolbar strip: primary CTA + labeled actions + Settings ----
                 let n_checked = self.selected_ids().len();
                 let mut tools: Vec<(ToolId, &str, &str, bool, &str)> = Vec::new();
-                tools.push((ToolId::ResumeSel, "tool_resume", crate::i18n::t("Resume"), true, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
-                tools.push((ToolId::StopSel, "tool_pause", crate::i18n::t("Pause"), true, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
-                tools.push((ToolId::StopAll, "tool_stop_all", crate::i18n::t("Stop All"), true, crate::i18n::t("Pause every active download now")));
-                tools.push((ToolId::Delete, "tool_delete", crate::i18n::t("Delete"), n_checked > 0, crate::i18n::t("Remove the checked rows from the list")));
-                tools.push((ToolId::VideoDl, "tool_video", crate::i18n::t("Video"), true, crate::i18n::t("Download YouTube & Instagram videos, Shorts, and Reels")));
-                tools.push((ToolId::Queues, "tool_queues", crate::i18n::t("Queues"), true, crate::i18n::t("Queues: start, stop, schedule (also in Tasks)")));
-                tools.push((ToolId::Grabber, "tool_grabber", crate::i18n::t("Grabber"), true, crate::i18n::t("Collect file links from a web page")));
-                ui.add_space(7.0);
+                tools.push((ToolId::ResumeSel, MI_PLAY_CIRCLE, crate::i18n::t("Resume"), true, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
+                tools.push((ToolId::StopSel, MI_PAUSE_CIRCLE, crate::i18n::t("Pause"), true, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
+                tools.push((ToolId::StopAll, MI_STOP_CIRCLE, crate::i18n::t("Stop All"), true, crate::i18n::t("Pause every active download now")));
+                tools.push((ToolId::Delete, MI_DELETE_OUTLINE, crate::i18n::t("Delete"), n_checked > 0, crate::i18n::t("Remove the checked rows from the list")));
+                tools.push((ToolId::VideoDl, MI_ONDEMAND_VIDEO, crate::i18n::t("Video"), true, crate::i18n::t("Download YouTube & Instagram videos, Shorts, and Reels")));
+                tools.push((ToolId::Queues, MI_LIST_BULLETED, crate::i18n::t("Queues"), true, crate::i18n::t("Queues: start, stop, schedule (also in Tasks)")));
+                tools.push((ToolId::Grabber, MI_PUBLIC, crate::i18n::t("Grabber"), true, crate::i18n::t("Collect file links from a web page")));
+                ui.add_space(9.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(7.0);
+                    ui.add_space(14.0);
                     ui.spacing_mut().item_spacing = egui::vec2(TOOL_GAP, 2.0);
-                    // A narrow window: the buttons drop their labels, then
-                    // the last ones go (Queues and Grabber are also in the
-                    // Tasks / Tools menus), so nothing runs into Settings.
-                    let room = ui.available_width() - (TOOL_H + 8.0 + TOOL_GAP) - 6.0;
                     let font = egui::FontId::proportional(12.0);
                     let label_w = |l: &str| ui.painter().layout_no_wrap(l.to_owned(), font.clone(), pl().txt).size().x;
-                    let add_w = 12.0 + 16.0 + 7.0 + label_w(crate::i18n::t("Add URL")) + 14.0;
+                    let settings_full_w = 10.0 + 16.0 + 6.0 + label_w(crate::i18n::t("Settings")) + 12.0;
+                    let room = ui.available_width() - settings_full_w - 28.0;
+                    let add_w = 12.0 + 16.0 + 6.0 + label_w(crate::i18n::t("Add URL")) + 14.0;
                     let sep_w = 13.0 + TOOL_GAP;
-                    let full: f32 = tools.iter().map(|t| 10.0 + 16.0 + 7.0 + label_w(t.2) + 12.0 + TOOL_GAP).sum();
+                    let full: f32 = tools.iter().map(|t| 10.0 + 16.0 + 6.0 + label_w(t.2) + 12.0 + TOOL_GAP).sum();
                     let icons_only = add_w + TOOL_GAP + sep_w + full > room;
                     let mut fit = tools.len();
                     if icons_only {
@@ -8028,96 +7955,83 @@ impl eframe::App for CraftApp {
                     }
                     let r = add_url_button(ui, &self.man, self.clipboard_url.is_some());
                     self.hits.push((HitKind::Tool(ToolId::AddUrl), r));
-                    // A hairline between the primary action and the rest.
                     let (sep, _) = ui.allocate_exact_size(egui::vec2(13.0, TOOL_H), egui::Sense::hover());
                     ui.painter().vline(sep.center().x, (sep.min.y + 6.0)..=(sep.max.y - 6.0), egui::Stroke::new(1.0_f32, pl().card_bd));
                     for (id, icon, label, enabled, tip) in tools.into_iter().take(fit) {
-                        // Icon only: the label moves into the tooltip.
                         let (label, tip) = if icons_only { ("", label) } else { (label, tip) };
                         let r = tool_button(ui, &self.man, icon, label, enabled, tip);
                         self.hits.push((HitKind::Tool(id), r));
                     }
-                    // Settings: an icon at the far end.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        let r = tool_button(ui, &self.man, "tool_settings", "", true, crate::i18n::t("Open Settings in its own window"));
+                        ui.add_space(14.0);
+                        let s_lbl = if icons_only { "" } else { crate::i18n::t("Settings") };
+                        let r = tool_button(ui, &self.man, MI_TUNE, s_lbl, true, crate::i18n::t("Open Settings in its own window"));
                         self.hits.push((HitKind::Tool(ToolId::Settings), r));
                     });
                 });
-                ui.add_space(7.0);
-                // The toolbar ends here: a hairline, then the list.
+                ui.add_space(9.0);
                 let split = ui.cursor().min.y;
                 ui.painter().hline(
-                    (outer.min.x + 1.0)..=(outer.max.x - 1.0),
+                    outer.x_range(),
                     split + 0.5,
                     egui::Stroke::new(1.0_f32, pl().card_bd),
                 );
                 ui.add_space(1.0);
-                // A link found on the clipboard is surfaced on the toolbar's
-                // Add URL button (see `add_url_button`), not as a banner here:
-                // the banner pushed the whole list down by a row.
-                // Bulk actions for the checked rows live in the toolbar itself
-                // (Delete sits next to Stop All): a bar that appeared only while
-                // something was checked pushed the whole list down by a row's
-                // worth of height, so it is gone.
                 let ids = self.visible_ids();
                 if ids.is_empty() {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.spacing_mut().item_spacing.y = 6.0;
-                            ui.add_space(48.0);
-                            egui::Frame::new()
-                                .fill(pl().surface)
-                                .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
-                                .corner_radius(7.0)
-                                .inner_margin(egui::Margin::symmetric(30, 24))
-                                .show(ui, |ui| {
-                                    ui.vertical_centered(|ui| {
-                                        let (halo, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
-                                        ui.painter().rect(
-                                            halo,
-                                            6.0,
-                                            pl().surface_lt,
-                                            egui::Stroke::new(1.0_f32, pl().card_bd),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        line_icon(ui.painter(), halo.center(), 24.0, "Downloading", pl().txt);
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            egui::RichText::new("Ready for high-speed downloads")
-                                                .font(crate::fonts::semi(14.5))
-                                                .color(pl().txt),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new("Click Add URL or Video above, paste a link, or drop a .torrent file here.")
-                                                .size(11.5)
-                                                .color(pl().dim),
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
-                                            for k in ["32× Segmented", "30+ Video Sites", "BitTorrent & Magnet", "Debrid & Remote"] {
-                                                egui::Frame::new()
-                                                    .fill(pl().bg)
-                                                    .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
-                                                    .corner_radius(4.0)
-                                                    .inner_margin(egui::Margin::symmetric(8, 3))
-                                                    .show(ui, |ui| {
-                                                        ui.label(egui::RichText::new(k).size(10.0).color(pl().dim));
-                                                    });
-                                            }
-                                        });
-                                    });
-                                });
+                    let rem = ui.available_rect_before_wrap();
+                    let block_h = 200.0;
+                    let top_pad = ((rem.height() - block_h) * 0.42).max(28.0);
+                    ui.add_space(top_pad);
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        let (tile, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
+                        ui.painter().rect(
+                            tile,
+                            10.0,
+                            wash(pl().primary, 24),
+                            egui::Stroke::new(1.0_f32, wash(pl().primary, 70)),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            tile.center(),
+                            egui::Align2::CENTER_CENTER,
+                            MI_CLOUD_DL,
+                            crate::fonts::icon(26.0),
+                            pl().secondary,
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("No downloads yet")
+                                .font(crate::fonts::semi(17.0))
+                                .color(pl().txt),
+                        );
+                        ui.label(
+                            egui::RichText::new("Paste any direct link, grab 4K videos & playlists, or drop a .torrent file here.")
+                                .size(12.5)
+                                .color(pl().dim),
+                        );
+                        ui.add_space(10.0);
+                        let row_w = 166.0 + 10.0 + 150.0;
+                        let start_x = ((ui.available_width() - row_w) * 0.5).max(0.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(start_x);
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let b_add = mbutton(ui, &self.man, "+  Add Download URL", 166.0, 34.0, true);
+                            self.hits.push((HitKind::Tool(ToolId::AddUrl), b_add));
+                            let b_vid = mbutton(ui, &self.man, "Video Downloader", 150.0, 34.0, false);
+                            self.hits.push((HitKind::Tool(ToolId::VideoDl), b_vid));
                         });
+                        ui.add_space(14.0);
+                        ui.label(
+                            egui::RichText::new("32× Segmented Engine  ·  30+ Video Platforms  ·  BitTorrent & Magnet  ·  Debrid & Remote")
+                                .size(11.0)
+                                .color(pl().dim.gamma_multiply(0.75)),
+                        );
                     });
                 } else {
-                    // ---- fully manual table: explicit geometry for header
-                    // and rows + manual pointer routing (no egui hit-test) ----
-                    // Column metrics follow `main_window.html`: contiguous
-                    // columns (no gutters), Name left-aligned, every numeric
-                    // column right-aligned, and one rule under the header.
-                    const ROW_H: f32 = 38.0;
-                    const HDR_H: f32 = 30.0;
+                    const ROW_H: f32 = 44.0;
+                    const HDR_H: f32 = 34.0;
                     let cols = self.col_order.clone();
                     // The always-visible vertical bar keeps its own strip.
                     let avail_w = ui.available_width() - SB_SPACE;
@@ -8166,11 +8080,12 @@ impl eframe::App for CraftApp {
                     // ---- header row: sticky above the rows, and moved
                     // sideways with them when the list scrolls horizontally ----
                     let hdr_top = ui.cursor().min;
-                    let hdr_clip = egui::Rect::from_min_size(
+                    let hdr_bg_rect = egui::Rect::from_min_size(
                         hdr_top,
                         egui::vec2(ui.available_width(), HDR_H),
-                    )
-                    .intersect(ui.clip_rect());
+                    );
+                    ui.painter().rect_filled(hdr_bg_rect, 0.0, pl().surface);
+                    let hdr_clip = hdr_bg_rect.intersect(ui.clip_rect());
                     ui.allocate_exact_size(egui::vec2(ui.available_width(), HDR_H), egui::Sense::hover());
                     let mut hdr_ui = ui.new_child(
                         egui::UiBuilder::new()
@@ -8351,32 +8266,19 @@ impl eframe::App for CraftApp {
                                             egui::vec2(total_w, ROW_H),
                                             egui::Sense::hover(),
                                         );
-                                        let hl = rrect.shrink2(egui::vec2(2.0, 1.0));
+                                        let hl = rrect.shrink2(egui::vec2(0.0, 0.5));
                                         if sel {
-                                            ui.painter().rect(
-                                                hl,
-                                                6.0,
-                                                pl().glass_hover,
-                                                egui::Stroke::new(1.0_f32, pl().glass_bd),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                            // Subtle white specular pill indicator on active row
+                                            ui.painter().rect_filled(hl, 0.0, pl().sel_bg);
                                             ui.painter().rect_filled(
                                                 egui::Rect::from_min_max(
-                                                    egui::pos2(hl.min.x + 1.0, hl.min.y + 6.0),
-                                                    egui::pos2(hl.min.x + 3.5, hl.max.y - 6.0),
+                                                    egui::pos2(hl.min.x, hl.min.y + 4.0),
+                                                    egui::pos2(hl.min.x + 2.5, hl.max.y - 4.0),
                                                 ),
-                                                1.5,
-                                                egui::Color32::WHITE,
+                                                1.0,
+                                                pl().primary,
                                             );
                                         } else if self.man.hover(&rrect) {
-                                            ui.painter().rect_filled(hl, 6.0, pl().hover_bg);
-                                            ui.painter().rect_stroke(
-                                                hl,
-                                                6.0,
-                                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
-                                                egui::StrokeKind::Inside,
-                                            );
+                                            ui.painter().rect_filled(hl, 0.0, pl().hover_bg);
                                         }
                                         // `.downloads td { border-bottom: 1px
                                         // solid rgba(30,41,59,.5) }` — with the
@@ -8640,9 +8542,9 @@ impl eframe::App for CraftApp {
                         egui::StrokeKind::Inside,
                     );
                     // ---- header: mark + title + window controls ----
-                    dm_mark(&p, at(15.0, 11.0, 18.0, 18.0), ctx);
+                    dm_mark(&p, at(14.0, 11.0, 26.0, 18.0), ctx);
                     p.text(
-                        egui::pos2(o.x + 41.0, o.y + 20.0),
+                        egui::pos2(o.x + 48.0, o.y + 20.0),
                         egui::Align2::LEFT_CENTER,
                         "Add download",
                         crate::fonts::semi(13.0),
@@ -8907,9 +8809,9 @@ impl eframe::App for CraftApp {
                         egui::vec2(140.0, 36.0),
                     );
                     let (bg, bd) = if self.man.hover(&dl_btn) {
-                        (egui::Color32::from_rgb(0x28, 0x28, 0x28), egui::Color32::from_rgb(0x48, 0x48, 0x48))
+                        (egui::Color32::from_rgb(0x3b, 0x82, 0xf6), egui::Color32::from_rgb(0x60, 0xa5, 0xfa))
                     } else {
-                        (egui::Color32::from_rgb(0x1c, 0x1c, 0x1c), egui::Color32::from_rgb(0x33, 0x33, 0x33))
+                        (egui::Color32::from_rgb(0x25, 0x63, 0xeb), egui::Color32::from_rgb(0x3b, 0x82, 0xf6))
                     };
                     p.rect(dl_btn, DM_RAD, bg, egui::Stroke::new(1.0_f32, bd), egui::StrokeKind::Inside);
                     p.text(
@@ -10276,11 +10178,11 @@ impl eframe::App for CraftApp {
 
                     // Developer & Brand Info Box
                     let meta_box = egui::Rect::from_min_size(egui::pos2(bx, y), egui::vec2(body_w, meta_box_h));
-                    pf.rect_filled(meta_box, 8.0, egui::Color32::from_rgb(0x11, 0x11, 0x11));
+                    pf.rect_filled(meta_box, 6.0, p.surface);
                     pf.rect_stroke(
                         meta_box,
-                        8.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x29, 0x29, 0x29)),
+                        6.0,
+                        egui::Stroke::new(1.0_f32, p.card_bd),
                         egui::StrokeKind::Inside,
                     );
 
@@ -10301,7 +10203,7 @@ impl eframe::App for CraftApp {
                     pf.hline(
                         (meta_box.left() + 16.0)..=(meta_box.right() - 16.0),
                         meta_box.top() + 36.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x1c, 0x1c, 0x1c)),
+                        egui::Stroke::new(1.0_f32, p.card_bd),
                     );
 
                     // Row 2: GitHub (clickable link to https://github.com/cathaxor)
@@ -10317,26 +10219,26 @@ impl eframe::App for CraftApp {
                     pf.galley(egui::pos2(meta_box.left() + 34.0, r2_y - gh_lbl.size().y / 2.0), gh_lbl, p.dim);
 
                     let gh_val_text = "@cathaxor";
-                    let gh_val = pf.layout_no_wrap(gh_val_text.to_owned(), f_meta_val.clone(), p.txt);
+                    let gh_val = pf.layout_no_wrap(gh_val_text.to_owned(), f_meta_val.clone(), p.secondary);
                     let gh_rect = egui::Rect::from_min_size(
                         egui::pos2(meta_box.right() - 16.0 - gh_val.size().x - 6.0, r2_y - gh_val.size().y / 2.0 - 2.0),
                         egui::vec2(gh_val.size().x + 12.0, gh_val.size().y + 4.0),
                     );
                     let gh_hover = self.man.hover(&gh_rect);
                     if gh_hover {
-                        pf.rect_filled(gh_rect, 4.0, egui::Color32::from_rgb(0x22, 0x22, 0x22));
+                        pf.rect_filled(gh_rect, 4.0, wash(p.primary, 28));
                     }
                     pf.galley(
                         egui::pos2(meta_box.right() - 16.0 - gh_val.size().x, r2_y - gh_val.size().y / 2.0),
                         gh_val,
-                        if gh_hover { egui::Color32::WHITE } else { p.txt },
+                        if gh_hover { p.txt } else { p.secondary },
                     );
                     self.hits.push((HitKind::Btn(ButtonId::AbGitHub), gh_rect));
 
                     pf.hline(
                         (meta_box.left() + 16.0)..=(meta_box.right() - 16.0),
                         meta_box.top() + 72.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x1c, 0x1c, 0x1c)),
+                        egui::Stroke::new(1.0_f32, p.card_bd),
                     );
 
                     // Row 3: Owner
@@ -10397,7 +10299,7 @@ impl eframe::App for CraftApp {
                         egui::pos2(card.left(), card.bottom() - footer_h),
                         card.max,
                     );
-                    pf.rect_filled(foot, 0.0, egui::Color32::from_rgb(0x06, 0x06, 0x06));
+                    pf.rect_filled(foot, 0.0, p.header_bg);
                     pf.hline(
                         card.x_range(),
                         foot.top() + 0.5,

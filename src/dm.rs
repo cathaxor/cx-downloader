@@ -23,8 +23,8 @@ pub const DM_W: f32 = 562.0;
 /// Card height with the advanced panel closed — the concept's exact size.
 pub const DM_H: f32 = 253.0;
 
-pub const DM_ACC: egui::Color32 = egui::Color32::from_rgb(0xff, 0xff, 0xff);
-pub const DM_ACC2: egui::Color32 = egui::Color32::from_rgb(0xd4, 0xd4, 0xd4);
+pub const DM_ACC: egui::Color32 = egui::Color32::from_rgb(0x2f, 0x81, 0xf7);
+pub const DM_ACC2: egui::Color32 = egui::Color32::from_rgb(0x38, 0xbd, 0xf8);
 pub const DM_OK: egui::Color32 = egui::Color32::from_rgb(0x22, 0xc5, 0x5e);
 /// "Connecting..." amber (#eab308).
 pub const DM_YEL: egui::Color32 = egui::Color32::from_rgb(0xea, 0xb3, 0x08);
@@ -640,14 +640,14 @@ pub fn slider(
     p.circle_filled(egui::pos2(kx, ty), 6.0, DM_ACC);
 }
 
-/// Concept checkbox (16px): accent fill plus a white tick when checked.
+/// Concept checkbox (16px): Fluent blue accent fill plus crisp white tick when checked.
 pub fn dm_check(p: &egui::Painter, r: egui::Rect, checked: bool) {
     if checked {
-        p.rect_filled(r, 4.0, egui::Color32::from_rgb(0x22, 0x22, 0x22));
+        p.rect_filled(r, 4.0, egui::Color32::from_rgb(0x25, 0x63, 0xeb));
         p.rect_stroke(
             r,
             4.0,
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x55, 0x55, 0x55)),
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x3b, 0x82, 0xf6)),
             egui::StrokeKind::Inside,
         );
         dm_icon(
