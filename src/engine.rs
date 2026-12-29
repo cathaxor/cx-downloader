@@ -6093,10 +6093,16 @@ pub fn version_older(have: &str, latest: &str) -> bool {
 
 /// Newest release tag of a GitHub repo ("yt-dlp/yt-dlp"), or `None` offline.
 async fn latest_release_tag(client: &reqwest::Client, repo: &str) -> Option<String> {
+    let ua = format!("cx_downloader/{}", crate::model::APP_VERSION);
+    if let crate::selfupdate::RedirectTag::Tag(tag) =
+        crate::selfupdate::latest_tag_via_redirect(repo, &ua).await
+    {
+        return Some(tag);
+    }
     let v: serde_json::Value = client
         .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
         // GitHub's API rejects requests without a User-Agent.
-        .header(reqwest::header::USER_AGENT, format!("cx_downloader/{}", crate::model::APP_VERSION))
+        .header(reqwest::header::USER_AGENT, ua)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15))
         .send()

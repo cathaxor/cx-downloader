@@ -6890,10 +6890,13 @@ fn ensure_native_host(browser:&str)->Result<bool,String>{
 /// never a popup, never an auto-download. The third field says "a newer
 /// release exists", which is what puts the chip in the title bar.
 async fn update_check_async() -> (String, Option<crate::selfupdate::Asset>, bool) {
+    const REPO: &str = "cathaxor/cx-downloader";
     let current = env!("CARGO_PKG_VERSION");
+    let ua = format!("cx_downloader/{current}");
     let client = match reqwest::Client::builder()
-        .user_agent(format!("cx_downloader/{current}"))
+        .user_agent(ua.as_str())
         .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(20))
         .build()
     {
         Ok(c) => c,
@@ -6901,11 +6904,62 @@ async fn update_check_async() -> (String, Option<crate::selfupdate::Asset>, bool
     };
     // CX_DOWNLOADER_UPDATE_API / DOWNLOAD_CRAFT_UPDATE_API points the check at another release JSON
     // (used to test updates end to end without publishing one).
-    let api = std::env::var("CX_DOWNLOADER_UPDATE_API")
+    let custom_api = std::env::var("CX_DOWNLOADER_UPDATE_API")
         .or_else(|_| std::env::var("DOWNLOAD_CRAFT_UPDATE_API"))
         .ok()
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| "https://api.github.com/repos/cathaxor/cx-downloader/releases/latest".to_string());
+        .filter(|u| !u.trim().is_empty());
+
+    if custom_api.is_none() {
+        match crate::selfupdate::latest_tag_via_redirect(REPO, &ua).await {
+            crate::selfupdate::RedirectTag::NoReleases => {
+                return (
+                    format!("No update releases found on GitHub ({REPO}). You are running v{current}."),
+                    None,
+                    false,
+                );
+            }
+            crate::selfupdate::RedirectTag::Tag(tag) => {
+                if !crate::model::is_newer_version(current, &tag) {
+                    return (format!("Up to date (v{current})."), None, false);
+                }
+                // Newer release detected without hitting the rate-limited REST API.
+                // Try the REST API once for rich asset metadata (size/digest), and
+                // gracefully fall back to deterministic release + SHA256SUMS URLs if
+                // GitHub's unauthenticated API returns HTTP 403 on shared IPs.
+                let api_url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+                let api_asset = match client
+                    .get(&api_url)
+                    .header("Accept", "application/vnd.github+json")
+                    .timeout(std::time::Duration::from_secs(10))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => r
+                        .json::<serde_json::Value>()
+                        .await
+                        .ok()
+                        .and_then(|v| crate::selfupdate::pick_asset(&v)),
+                    _ => None,
+                };
+                let asset = match api_asset {
+                    Some(a) => Some(a),
+                    None => Some(crate::selfupdate::fallback_windows_asset(&client, REPO, &tag).await),
+                };
+                let url = format!("https://github.com/{REPO}/releases/tag/{tag}");
+                return (
+                    format!("Update available: {tag} (you have v{current}) — {url}"),
+                    asset,
+                    true,
+                );
+            }
+            crate::selfupdate::RedirectTag::Unavailable => {
+                // Fall through to the JSON API path below.
+            }
+        }
+    }
+
+    let api = custom_api
+        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"));
     let resp = client
         .get(&api)
         .header("Accept", "application/vnd.github+json")
@@ -6916,8 +6970,16 @@ async fn update_check_async() -> (String, Option<crate::selfupdate::Asset>, bool
         Err(e) => return (format!("Update check failed (network): {e:#}"), None, false),
     };
     if !resp.status().is_success() {
-        if resp.status().as_u16() == 404 {
-            return (format!("No update releases found on GitHub (@cathaxor/downloadcraft). You are running v{current}."), None, false);
+        let code = resp.status().as_u16();
+        if code == 404 {
+            return (format!("No update releases found on GitHub ({REPO}). You are running v{current}."), None, false);
+        }
+        if code == 403 {
+            return (
+                format!("GitHub API rate limit reached (HTTP 403). Try again later or check https://github.com/{REPO}/releases"),
+                None,
+                false,
+            );
         }
         return (format!("Update check failed: HTTP {}", resp.status()), None, false);
     }

@@ -290,6 +290,112 @@ pub fn pick_asset(v: &serde_json::Value) -> Option<Asset> {
     })
 }
 
+/// Extract a release tag from a GitHub `/releases/latest` redirect `Location`
+/// header (e.g. `https://github.com/owner/repo/releases/tag/v1.0.2` -> `"v1.0.2"`).
+pub fn parse_release_tag_from_location(location: &str) -> Option<String> {
+    let clean = location.split(['?', '#']).next().unwrap_or(location);
+    let (_, after) = clean.rsplit_once("/releases/tag/")?;
+    let tag = after.trim().trim_matches('/');
+    if tag.is_empty() || tag.contains('/') {
+        return None;
+    }
+    Some(tag.to_string())
+}
+
+/// Extract the 64-char hex SHA-256 for `filename` from a `SHA256SUMS.txt` file
+/// (accepts both `<hash>  <name>` and `<hash> *<name>` formats).
+pub fn parse_sha256sum_for_asset(sums_txt: &str, filename: &str) -> Option<String> {
+    for line in sums_txt.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(2, char::is_whitespace);
+        let hash = parts.next()?.trim();
+        let rest = parts.next()?.trim().trim_start_matches('*');
+        if hash.len() == 64
+            && hash.chars().all(|c| c.is_ascii_hexdigit())
+            && rest.eq_ignore_ascii_case(filename)
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Outcome of resolving `https://github.com/{repo}/releases/latest` via HTTP
+/// redirect (bypasses the 60 req/hr unauthenticated `api.github.com` limit).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RedirectTag {
+    Tag(String),
+    NoReleases,
+    Unavailable,
+}
+
+/// Resolve the latest release tag via GitHub's web redirect
+/// (`https://github.com/{repo}/releases/latest` -> `Location: .../releases/tag/<tag>`),
+/// avoiding `api.github.com` HTTP 403 rate limits on shared ISP/CGNAT IPs.
+pub async fn latest_tag_via_redirect(repo: &str, user_agent: &str) -> RedirectTag {
+    let Ok(client) = reqwest::Client::builder()
+        .user_agent(user_agent)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+    else {
+        return RedirectTag::Unavailable;
+    };
+    let url = format!("https://github.com/{repo}/releases/latest");
+    let Ok(resp) = client.head(&url).send().await else {
+        return RedirectTag::Unavailable;
+    };
+    let status = resp.status().as_u16();
+    if status == 404 {
+        return RedirectTag::NoReleases;
+    }
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+        if let Some(loc) = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) {
+            if let Some(tag) = parse_release_tag_from_location(loc) {
+                return RedirectTag::Tag(tag);
+            }
+            let clean = loc.split(['?', '#']).next().unwrap_or(loc).trim_end_matches('/');
+            if clean.ends_with("/releases") {
+                return RedirectTag::NoReleases;
+            }
+        }
+    }
+    RedirectTag::Unavailable
+}
+
+/// Build the deterministic Windows portable update asset for `tag` when
+/// `api.github.com` is rate-limited (HTTP 403), fetching its SHA-256 directly
+/// from the release's `SHA256SUMS.txt`.
+pub async fn fallback_windows_asset(client: &reqwest::Client, repo: &str, tag: &str) -> Asset {
+    let ver = tag.trim_start_matches(['v', 'V']);
+    let name = format!("CXDownloader-{ver}-windows-x64.zip");
+    let url = format!("https://github.com/{repo}/releases/download/{tag}/{name}");
+    let sums_url = format!("https://github.com/{repo}/releases/download/{tag}/SHA256SUMS.txt");
+    let sha256 = match client
+        .get(&sums_url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r
+            .text()
+            .await
+            .ok()
+            .and_then(|txt| parse_sha256sum_for_asset(&txt, &name)),
+        _ => None,
+    };
+    Asset {
+        url,
+        name,
+        sha256,
+        size: 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,5 +546,43 @@ mod tests {
         assert_eq!(std::fs::read(p).unwrap(), body);
         let bad = Asset { sha256: Some("0".repeat(64)), ..good };
         assert!(download(&client, &bad, |_| {}).await.unwrap_err().to_string().contains("checksum"));
+    }
+
+    #[test]
+    fn parse_release_tag_from_redirect_locations() {
+        assert_eq!(
+            parse_release_tag_from_location("https://github.com/cathaxor/cx-downloader/releases/tag/v1.0.2"),
+            Some("v1.0.2".to_string())
+        );
+        assert_eq!(
+            parse_release_tag_from_location("/yt-dlp/yt-dlp/releases/tag/2026.12.12?ref=latest"),
+            Some("2026.12.12".to_string())
+        );
+        assert_eq!(
+            parse_release_tag_from_location("https://github.com/cathaxor/cx-downloader/releases"),
+            None
+        );
+        assert_eq!(
+            parse_release_tag_from_location("https://github.com/cathaxor/cx-downloader/releases/tag/"),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_sha256sum_handles_standard_and_binary_formats() {
+        let h1 = "da3c64aaec15ffc8502b195d498545411d53eaa6198894e9a7e5009296dbd118";
+        let h2 = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        let sums = format!(
+            "# checksums\n{h1}  CXDownloader-Setup-1.0.2.exe\n{h2} *CXDownloader-1.0.2-windows-x64.zip\n"
+        );
+        assert_eq!(
+            parse_sha256sum_for_asset(&sums, "CXDownloader-Setup-1.0.2.exe"),
+            Some(h1.to_string())
+        );
+        assert_eq!(
+            parse_sha256sum_for_asset(&sums, "CXDownloader-1.0.2-windows-x64.zip"),
+            Some(h2.to_ascii_lowercase())
+        );
+        assert_eq!(parse_sha256sum_for_asset(&sums, "missing.zip"), None);
     }
 }

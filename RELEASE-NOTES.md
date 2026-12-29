@@ -1,6 +1,15 @@
-# CX Downloader 1.0.1 — Polished Pro UI Release
+# CX Downloader 1.0.2 — Rate-Limit-Free Update Checker Fix
 
-## What's new in 1.0.1
+## What's new in 1.0.2
+
+**Fixed `Update check failed: HTTP 403 Forbidden`**
+- **Zero-Rate-Limit Release Detection**: App updates (`Check for updates` in About & on launch) and helper updates (`yt-dlp` / `ffmpeg` in Settings → Plugins) now resolve the latest tag directly via GitHub's `https://github.com/<repo>/releases/latest` redirect instead of calling the unauthenticated `api.github.com` REST API (which fails with `HTTP 403 rate limit exceeded` on shared ISP / CGNAT IP addresses).
+- **Resilient Self-Update Fallback**: When a newer release is available and `api.github.com` is rate-limited, CX Downloader automatically builds the release asset URL and verifies its integrity directly against `SHA256SUMS.txt`.
+- **Unit Test Coverage**: Added unit tests for GitHub redirect tag parsing and `SHA256SUMS.txt` parsing (`standard` and `*binary` formats).
+
+---
+
+## Included from 1.0.1 — Polished Pro UI Release
 
 **Full UI Polish (Desktop App, Settings, Installer, Extension & Remote Dashboard)**
 - **High-Contrast Monochrome Hero CTAs**: Crisp inverted primary buttons (`Add URL`, `Save`, `Download Now`, `Install Now`, `Add RSS Feed`) across both Dark and Light themes for effortless visual hierarchy.
