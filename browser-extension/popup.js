@@ -146,8 +146,22 @@ try {
   chrome.storage.local.get({ oneClickQuality: true }, (r) => { if (!chrome.runtime.lastError) $("oneClick").checked = !r || r.oneClickQuality !== false; });
 } catch (e) { /* stays unchecked */ }
 $("oneClick").onchange = () => { try { chrome.storage.local.set({ oneClickQuality: $("oneClick").checked }); } catch (e) {} };
-$("hideUI").onchange = () => {
-  chrome.runtime.sendMessage({ type: "setBrowserUI", value: $("hideUI").checked }, (res) => {
+$("hideUI").onchange = async () => {
+  const want = $("hideUI").checked;
+  if (want && api.permissions && typeof api.permissions.request === "function") {
+    try {
+      const granted = await api.permissions.request({ permissions: ["downloads.ui"] });
+      if (!granted) {
+        $("hideUI").checked = false;
+        status("Permission not granted — browser download bubble unchanged.", "bad");
+        return;
+      }
+    } catch (e) { /* browser manages downloads.ui without optional_permissions */ }
+  }
+  chrome.runtime.sendMessage({ type: "setBrowserUI", value: want }, async (res) => {
+    if (!want && api.permissions && typeof api.permissions.remove === "function") {
+      try { await api.permissions.remove({ permissions: ["downloads.ui"] }); } catch (e) {}
+    }
     status(res && res.ok ? "Browser download UI preference saved" : "This browser could not change its download UI.", res && res.ok ? "ok" : "bad");
   });
 };

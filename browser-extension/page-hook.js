@@ -7,8 +7,14 @@
 (() => {
   "use strict";
   if (window.__dcPageHook) return;
-  window.__dcPageHook = true;
+  try {
+    Object.defineProperty(window, "__dcPageHook", { value: true, configurable: false, enumerable: false, writable: false });
+  } catch (e) {
+    window.__dcPageHook = true;
+  }
 
+  const SAFE_ORIGIN = (location && location.origin && location.origin !== "null") ? location.origin : null;
+  const EXT_URL_RE = /^(?:chrome-extension|moz-extension|edge-extension|safari-web-extension|blob|data):/i;
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_PER_BODY = 30;
   const sent = new Set();
@@ -26,7 +32,9 @@
     timer = setTimeout(() => {
       timer = 0;
       const batch = queue.splice(0, MAX_PER_BODY);
-      try { window.postMessage({ __dc: "page-media", items: batch }, location.origin); } catch (e) {}
+      if (SAFE_ORIGIN) {
+        try { window.postMessage({ __dc: "page-media", items: batch }, SAFE_ORIGIN); } catch (e) {}
+      }
       if (queue.length) post([]);
     }, 300);
   }
@@ -61,40 +69,59 @@
 
   // Answers worth reading: JSON / text / JS. Manifests themselves are already
   // caught by the network sniffer (reading one would list its segments).
+  // Streaming/binary/extension responses are strictly skipped so we never
+  // disturb SSE streams, VPN web panels, or other extensions.
   const READABLE = /json|text\/plain|javascript|text\/html|xml/i;
-  const SKIP = /mpegurl|dash\+xml|text\/css/i;
+  const SKIP = /mpegurl|dash\+xml|text\/css|event-stream|octet-stream|multipart\//i;
 
   const origFetch = window.fetch;
   if (typeof origFetch === "function") {
-    window.fetch = function (...args) {
-      const p = origFetch.apply(this, args);
-      p.then((res) => {
-        try {
-          const ct = res.headers.get("content-type") || "";
-          const len = Number(res.headers.get("content-length") || 0);
-          if (!READABLE.test(ct) || SKIP.test(ct) || len > (FB ? FB_MAX : MAX_BODY)) return;
-          res.clone().text().then(scanText, () => {});
-        } catch (e) { /* never disturb the page */ }
-      }, () => {});
+    window.fetch = function fetch(...args) {
+      const p = Reflect.apply(origFetch, this, args);
+      try {
+        const reqUrl = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+        if (!EXT_URL_RE.test(reqUrl) && p && typeof p.then === "function") {
+          p.then((res) => {
+            try {
+              if (!res || res.bodyUsed || res.type === "opaque" || res.type === "opaqueredirect") return;
+              if (res.status === 204 || res.status === 206) return;
+              const ct = (res.headers && res.headers.get && res.headers.get("content-type")) || "";
+              const len = Number((res.headers && res.headers.get && res.headers.get("content-length")) || 0);
+              if (!READABLE.test(ct) || SKIP.test(ct) || len > (FB ? FB_MAX : MAX_BODY)) return;
+              if (typeof res.clone !== "function") return;
+              res.clone().text().then(scanText, () => {});
+            } catch (e) { /* never disturb the page */ }
+          }, () => {});
+        }
+      } catch (e) { /* never disturb the page */ }
       return p;
     };
   }
 
   const XHR = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
   if (XHR && typeof XHR.send === "function") {
+    const origOpen = XHR.open;
+    if (typeof origOpen === "function") {
+      XHR.open = function open(method, url, ...rest) {
+        try { this.__dcSkip = typeof url === "string" && EXT_URL_RE.test(url); } catch (e) {}
+        return Reflect.apply(origOpen, this, [method, url, ...rest]);
+      };
+    }
     const origSend = XHR.send;
-    XHR.send = function (...args) {
-      try {
-        this.addEventListener("load", function () {
-          try {
-            const ct = this.getResponseHeader("content-type") || "";
-            if (SKIP.test(ct)) return;
-            if (this.responseType === "" || this.responseType === "text") scanText(this.responseText);
-            else if (this.responseType === "json" && this.response) scanText(JSON.stringify(this.response));
-          } catch (e) { /* opaque or binary response */ }
-        });
-      } catch (e) {}
-      return origSend.apply(this, args);
+    XHR.send = function send(...args) {
+      if (!this.__dcSkip) {
+        try {
+          this.addEventListener("load", function () {
+            try {
+              const ct = this.getResponseHeader("content-type") || "";
+              if (SKIP.test(ct)) return;
+              if (this.responseType === "" || this.responseType === "text") scanText(this.responseText);
+              else if (this.responseType === "json" && this.response) scanText(JSON.stringify(this.response));
+            } catch (e) { /* opaque or binary response */ }
+          });
+        } catch (e) {}
+      }
+      return Reflect.apply(origSend, this, args);
     };
   }
 
@@ -142,7 +169,9 @@
       polls = 0;
       setTimeout(pollGlobals, 800);
       // Tell content.js (isolated world, which cannot see these calls).
-      try { window.postMessage({ __dc: "nav" }, location.origin); } catch (e) {}
+      if (SAFE_ORIGIN) {
+        try { window.postMessage({ __dc: "nav" }, SAFE_ORIGIN); } catch (e) {}
+      }
       return r;
     };
   }

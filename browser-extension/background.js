@@ -13,7 +13,19 @@ let lastFallbackError = "";
 // Must match manifest version + content.js EXT_VER. Tabs running an older
 // content script are rejected with a "reload the tab" error instead of
 // failing mysteriously (their extension APIs are gone after a reload).
-const EXT_VER = "1.0.0";
+const EXT_VER = (() => {
+  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.1"; }
+  catch (e) { return "1.2.1"; }
+})();
+
+// Never observe, sniff, or interfere with traffic initiated by VPNs or any other extension.
+function isExtensionRequest(details) {
+  if (!details) return false;
+  const src = details.initiator || details.originUrl || details.documentUrl || "";
+  if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)) return true;
+  if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(details.url || "")) return true;
+  return false;
+}
 
 // Promise-style calls (the `await api.*` ones below) go through this handle so
 // one file serves both engines: Firefox exposes the promise-returning
@@ -113,9 +125,22 @@ function skipped(url) {
   return true;
 }
 
-// Chromium's UI switch affects the whole profile, so it is opt-in and
-// explained in the popup. Release it when capture is disabled or unavailable.
+// Chromium's UI switch affects the whole profile, so it is opt-in via
+// optional_permissions ("downloads.ui") and never touched unless granted —
+// keeping zero conflict with other download managers or browser extensions.
 async function syncBrowserDownloadUI() {
+  const hasOptional = !!(api.permissions && typeof api.permissions.contains === "function");
+  const manifestOpts = (() => {
+    try { return (api.runtime && typeof api.runtime.getManifest === "function" && api.runtime.getManifest().optional_permissions) || []; }
+    catch (e) { return []; }
+  })();
+  if (hasOptional) {
+    let granted = false;
+    try { granted = await api.permissions.contains({ permissions: ["downloads.ui"] }); } catch (e) {}
+    if (!granted) {
+      return { supported: manifestOpts.includes("downloads.ui"), optional: true, hidden: false };
+    }
+  }
   if (!api.downloads || typeof api.downloads.setUiOptions !== "function") return {supported:false};
   const cfg = await settings();
   const hidden = typeof DCRank !== "undefined" && DCRank.hideDownloadUI(cfg, hostOk);
@@ -720,7 +745,7 @@ try {
     chrome.webRequest.onSendHeaders.addListener((details) => {
       try {
         if (!SNIFF_REQUEST_TYPES.has(details.type) || typeof DCRank === "undefined") return;
-        if (details.initiator && /^(?:chrome|moz)-extension:/i.test(details.initiator)) return;
+        if (isExtensionRequest(details) || details.tabId < 0) return;
         const picked = DCRank.forwardHeaders(details.requestHeaders);
         if (picked.referer || picked.cookie || Object.keys(picked.headers).length) {
           rememberAuth(requestAuth, details.requestId, picked, 1000);
@@ -731,6 +756,7 @@ try {
   if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
     chrome.webRequest.onHeadersReceived.addListener(
       (details) => {
+        if (isExtensionRequest(details) || details.tabId < 0) return;
         if (details.tabId >= 0) {
           if (details.type === "main_frame" || details.type === "sub_frame") noteTabOrigin(details.tabId, details.url);
           if (details.initiator) noteTabOrigin(details.tabId, details.initiator);
@@ -1077,8 +1103,9 @@ async function performBrowserCapture(item) {
     const t = new Date(item.startTime).getTime();
     if (t > 0 && t < WORKER_START_TIME - 3000) return;
   }
-  // The user chose "Download in browser" for this one: never hand it back.
-  if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
+  // Never hijack downloads initiated by CX Downloader itself OR any other extension
+  // (VPN tools, screenshotters, Save Page WE, SingleFile, other download managers).
+  if (item.byExtensionId) return;
   // Clicked with the "keep in browser" key held.
   if (skipped(item.url) || skipped(url)) return;
   // A form (POST) download is handed over with its body when the browser
@@ -1143,7 +1170,9 @@ async function performBrowserCapture(item) {
 
 const nonGetRequests = new Map();
 function rememberDownloadRequest(details) {
-  if (!details.url || !details.method || String(details.method).toUpperCase() === "GET") return;
+  if (!details || !details.url || !details.method || String(details.method).toUpperCase() === "GET") return;
+  const src = details.initiator || details.originUrl || details.documentUrl || "";
+  if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)) return;
   nonGetRequests.set(details.url, Date.now());
   if (nonGetRequests.size > 500) nonGetRequests.delete(nonGetRequests.keys().next().value);
 }
@@ -1185,7 +1214,23 @@ if (chrome.downloads.onDeterminingFilename) {
       try { suggest({ filename: ours, conflictAction: "uniquify" }); } catch (e) {}
       return false;
     }
-    captureBrowserDownload(item).finally(() => { try { suggest(); } catch (e) {} });
+    // Never block or interfere with downloads created by other extensions or non-HTTP URLs.
+    if (item.byExtensionId) return false;
+    const url = item.finalUrl || item.url || "";
+    if (!/^https?:\/\//i.test(url)) return false;
+    if (typeof detectionOn !== "undefined" && !detectionOn) return false;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      try { suggest(); } catch (e) {}
+    };
+    // Safety timeout: never stall Chrome's global filename pipeline if native host hangs.
+    const guard = typeof setTimeout === "function" ? setTimeout(done, 4000) : 0;
+    captureBrowserDownload(item).finally(() => {
+      if (guard && typeof clearTimeout === "function") clearTimeout(guard);
+      done();
+    });
     return true;
   });
 }
@@ -1196,6 +1241,8 @@ if (chrome.downloads.onDeterminingFilename) {
 async function captureAttachmentResponse(details) {
   try {
     if (typeof detectionOn !== "undefined" && !detectionOn) return {};
+    const src = (details && (details.initiator || details.originUrl || details.documentUrl)) || "";
+    if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)) return {};
     const file = DCRank.attachmentDownload(details);
     if (!file || freshSeen(details.url, file.filename)) return {};
     const cfg = await settings();

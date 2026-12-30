@@ -155,10 +155,18 @@ var DCBridge = (() => {
     } catch (e) { browserProxy = ""; }
   }
 
+  function isExtReq(d) {
+    if (!d) return false;
+    const src = d.initiator || d.originUrl || d.documentUrl || "";
+    return /^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)
+      || /^(?:chrome|moz|edge|safari-web)-extension:/i.test(d.url || "");
+  }
+
   function listen() {
     const filter = { urls: ["http://*/*", "https://*/*"], types: NAV_TYPES };
     try {
       api.webRequest.onBeforeRequest.addListener((d) => {
+        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
         const c = ctxOf(d.requestId);
         c.method = String(d.method || "GET").toUpperCase();
         c.url = d.url;
@@ -172,17 +180,20 @@ var DCBridge = (() => {
       if (chrome.webRequest && chrome.webRequest.OnSendHeadersOptions
           && Object.prototype.hasOwnProperty.call(chrome.webRequest.OnSendHeadersOptions, "EXTRA_HEADERS")) spec.push("extraHeaders");
       api.webRequest.onSendHeaders.addListener((d) => {
+        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
         ctxOf(d.requestId).headers = d.requestHeaders || [];
       }, filter, spec);
     } catch (e) { /* headers optional */ }
     try {
       api.webRequest.onBeforeRedirect.addListener((d) => {
+        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
         const c = byId.get(d.requestId);
         if (c && d.redirectUrl) index(d.redirectUrl, c);
       }, filter);
     } catch (e) {}
     try {
       api.webRequest.onResponseStarted.addListener((d) => {
+        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
         const c = byId.get(d.requestId);
         if (!c) return;
         if (d.ip) c.ip = d.ip;
@@ -190,6 +201,8 @@ var DCBridge = (() => {
         index(d.url, c);
       }, filter);
     } catch (e) {}
+    // Only read Chrome proxy if explicitly available (manifest intentionally omits
+    // the "proxy" permission so CX Downloader never conflicts with VPN extensions).
     try {
       if (api.proxy && api.proxy.settings && api.proxy.settings.onChange && !isFirefox) {
         api.proxy.settings.onChange.addListener(readChromeProxy);

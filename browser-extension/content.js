@@ -7,7 +7,10 @@
   // Must match manifest version + background.js EXT_VER. The background
   // rejects messages from any other version with a "reload this tab"
   // error, so a stale script can never fail mysteriously.
-  const EXT_VER = "1.0.0";
+  const EXT_VER = (() => {
+    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.1"; }
+    catch (e) { return "1.2.1"; }
+  })();
   // Promise-style calls (the `await api.*` one below) go through this handle
   // so one file serves both engines: Firefox exposes the promise-returning
   // `browser` namespace, Chrome only has `chrome` (promise-capable under MV3).
@@ -3538,22 +3541,23 @@
   // "Keep in the browser" key (Settings -> Capture in the app; Alt by
   // default): a link clicked with it held is left to the browser.
   let skipKey = "alt";
+  let autoCaptureOn = true;
   const readSkipKey = () => {
     try {
-      chrome.storage.local.get({ appPrefs: {} }, (v) => {
+      chrome.storage.local.get({ autoCapture: true, appPrefs: {} }, (v) => {
         void chrome.runtime.lastError;
         const k = v && v.appPrefs && v.appPrefs.skipKey;
         skipKey = /^(alt|shift|off)$/.test(k || "") ? k : "alt";
+        if (v && v.appPrefs && typeof v.appPrefs.autoCapture === "boolean") autoCaptureOn = v.appPrefs.autoCapture;
+        else if (v && typeof v.autoCapture === "boolean") autoCaptureOn = v.autoCapture;
       });
     } catch (e) {}
   };
   readSkipKey();
-  try { chrome.storage.onChanged.addListener((ch) => { if (ch.appPrefs) readSkipKey(); }); } catch (e) {}
+  try { chrome.storage.onChanged.addListener((ch) => { if (ch.appPrefs || ch.autoCapture) readSkipKey(); }); } catch (e) {}
   document.addEventListener("click", ev => {
-    // Only a real user click: a page script calling a.click() on download
-    // links could otherwise make the app fetch any URL with that site's
-    // cookies, silently and in a loop.
-    if (!ev.isTrusted) return;
+    // Only a real user click that was not already handled by another handler/extension.
+    if (!ev.isTrusted || ev.defaultPrevented) return;
     if (alive() && ev.button === 0 && ((skipKey === "alt" && ev.altKey) || (skipKey === "shift" && ev.shiftKey))) {
       const a = ev.target && ev.target.closest && ev.target.closest("a[href]");
       if (a && /^https?:\/\//i.test(a.href)) {
@@ -3561,7 +3565,7 @@
       }
       return;
     }
-    if (!alive() || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+    if (!autoCaptureOn || !alive() || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
     const a = ev.target && ev.target.closest && ev.target.closest("a[href]");
     if (!a) return;
     if (bypassDownloadLinks.has(a)) { bypassDownloadLinks.delete(a); return; }

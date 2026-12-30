@@ -1,4 +1,19 @@
-# CX Downloader 1.2.0 — Bundled Media Engine & Automatic Package Auto-Updater
+# CX Downloader 1.2.1 — Zero-Conflict Browser Extension (VPN & Multi-Extension Safe)
+
+## What's new in 1.2.1
+
+**Zero-Interference Browser Extension Architecture**
+- **Removed `"proxy"` Permission (`manifest.json`)**: VPN extensions (Urban VPN, Browsec, Windscribe, ProtonVPN, NordVPN, ExpressVPN, Surfshark, Hola, TouchVPN, SwitchyOmega, etc.) scan for other extensions requesting `"proxy"` and automatically disable them or force Chrome conflict banners. Removing `"proxy"` completely eliminates all VPN conflicts — while CX Downloader Desktop continues reading Windows/macOS/Linux system proxy & PAC natively.
+- **Made `"downloads.ui"` Strictly Opt-In (`optional_permissions`)**: CX Downloader no longer claims exclusive control over Chromium's download bubble/shelf unless the user explicitly enables *"Hide browser download bubble"* in the popup settings (and releases/revokes the permission when turned off), preventing conflicts with other download managers and UI extensions.
+- **Isolated Downloads, `webRequest` & `page-hook.js`**:
+  - Downloads initiated by any other extension (`item.byExtensionId`) or non-HTTP URLs (`blob:`, `data:`) are released synchronously in `onDeterminingFilename` and never paused, cancelled, or hijacked; added a 4-second watchdog so Chrome's filename pipeline can never stall.
+  - All `webRequest` listeners (`background.js` & `bridge.js`) now ignore traffic initiated by other extensions (`chrome-extension:`, `moz-extension:`) and background worker requests (`tabId < 0`).
+  - Made MAIN-world `page-hook.js` non-enumerable and stream-safe (skips extension URLs, SSE `text/event-stream`, binary/opaque responses) and made `content.js` respect `ev.defaultPrevented` and `autoCapture`.
+- **Unit Test Coverage**: Added `browser-extension/isolation.test.js` (164/164 extension tests passing).
+
+---
+
+## Included from 1.2.0 — Bundled Media Engine & Automatic Package Auto-Updater
 
 ## What's new in 1.2.0
 
