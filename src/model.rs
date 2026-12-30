@@ -2466,9 +2466,118 @@ pub fn record_finished_bytes(bytes: u64) {
     }
 }
 
+/// Export settings (`ui.json`), download queue (`queue.json`), and RSS feeds
+/// (`rss.json`) into a single portable backup JSON file.
+pub fn export_backup_to_path(dest: &std::path::Path) -> anyhow::Result<usize> {
+    let dir = config_dir().ok_or_else(|| anyhow::anyhow!("config directory unavailable"))?;
+    export_backup_from_dir(&dir, dest)
+}
+
+pub fn export_backup_from_dir(cfg_dir: &std::path::Path, dest: &std::path::Path) -> anyhow::Result<usize> {
+    let read_json = |name: &str| -> serde_json::Value {
+        std::fs::read_to_string(cfg_dir.join(name))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let ui = read_json("ui.json");
+    let mut queue = read_json("queue.json");
+    let mut queue_count = 0usize;
+    // Strip transient session cookies from backed-up queue rows for privacy.
+    if let Some(arr) = queue.as_array_mut() {
+        queue_count = arr.len();
+        for item in arr.iter_mut() {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("cookie".into(), serde_json::Value::String(String::new()));
+                obj.remove("extra_headers");
+            }
+        }
+    }
+    let rss = read_json("rss.json");
+    let payload = serde_json::json!({
+        "schema": "cx-downloader-backup-v1",
+        "app_version": APP_VERSION,
+        "exported_at": chrono::Local::now().to_rfc3339(),
+        "ui": ui,
+        "queue": queue,
+        "rss": rss,
+    });
+    let bytes = serde_json::to_vec_pretty(&payload)?;
+    atomic_write(dest, &bytes)?;
+    Ok(queue_count)
+}
+
+/// Restore settings, queue, and RSS feeds from a `.json` backup created by
+/// [`export_backup_to_path`]. Returns `(restored_ui, restored_queue_count, restored_rss_count)`.
+pub fn import_backup_from_path(src: &std::path::Path) -> anyhow::Result<(bool, usize, usize)> {
+    let dir = config_dir().ok_or_else(|| anyhow::anyhow!("config directory unavailable"))?;
+    import_backup_into_dir(src, &dir)
+}
+
+pub fn import_backup_into_dir(src: &std::path::Path, cfg_dir: &std::path::Path) -> anyhow::Result<(bool, usize, usize)> {
+    let raw = std::fs::read_to_string(src)?;
+    if raw.len() > 25 * 1024 * 1024 {
+        return Err(anyhow::anyhow!("backup file is too large (max 25 MB)"));
+    }
+    let v: serde_json::Value = serde_json::from_str(&raw)?;
+    if v.get("schema").and_then(|s| s.as_str()) != Some("cx-downloader-backup-v1") {
+        return Err(anyhow::anyhow!("not a valid CX Downloader backup file"));
+    }
+    std::fs::create_dir_all(cfg_dir)?;
+    let mut ui_ok = false;
+    let mut q_count = 0usize;
+    let mut rss_count = 0usize;
+    if let Some(ui) = v.get("ui").filter(|x| x.is_object()) {
+        let _g = fs_lock("ui-settings");
+        if let Ok(j) = serde_json::to_string_pretty(ui) {
+            atomic_write(&cfg_dir.join("ui.json"), j.as_bytes())?;
+            ui_ok = true;
+        }
+    }
+    if let Some(q) = v.get("queue").filter(|x| x.is_array()) {
+        // Validate every entry deserializes cleanly as a DownloadItem.
+        let items: Vec<DownloadItem> = serde_json::from_value(q.clone())?;
+        q_count = items.len();
+        let _g = fs_lock("queue");
+        if let Ok(j) = serde_json::to_string_pretty(&items) {
+            atomic_write(&cfg_dir.join("queue.json"), j.as_bytes())?;
+        }
+    }
+    if let Some(r) = v.get("rss").filter(|x| x.is_array()) {
+        let feeds: Vec<crate::rss::RssFeed> = serde_json::from_value(r.clone())?;
+        rss_count = feeds.len();
+        if let Ok(j) = serde_json::to_string_pretty(&feeds) {
+            atomic_write(&cfg_dir.join("rss.json"), j.as_bytes())?;
+        }
+    }
+    Ok((ui_ok, q_count, rss_count))
+}
+
 #[cfg(test)]
 mod batch_import_tests {
     use super::*;
+
+    #[test]
+    fn backup_export_and_import_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("cx-backup-test-{}", std::process::id()));
+        let src_dir = tmp.join("src");
+        let dst_dir = tmp.join("dst");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(src_dir.join("ui.json"), r#"{"theme":"light","max_concurrent":12}"#).unwrap();
+        let mut item = DownloadItem::new(1, "https://example.com/a.zip".into(), "a.zip".into(), "C:\\dl".into(), 8);
+        item.cookie = "secret=1".into();
+        std::fs::write(src_dir.join("queue.json"), serde_json::to_string(&vec![item]).unwrap()).unwrap();
+        let backup = tmp.join("backup.json");
+        let n = export_backup_from_dir(&src_dir, &backup).unwrap();
+        assert_eq!(n, 1);
+        let (ui_ok, q_n, _) = import_backup_into_dir(&backup, &dst_dir).unwrap();
+        assert!(ui_ok);
+        assert_eq!(q_n, 1);
+        let restored_q: Vec<DownloadItem> = serde_json::from_str(&std::fs::read_to_string(dst_dir.join("queue.json")).unwrap()).unwrap();
+        assert!(restored_q[0].cookie.is_empty(), "cookies must be stripped in backup");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn batch_patterns_expand() {

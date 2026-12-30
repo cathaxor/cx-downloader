@@ -1,7 +1,7 @@
 //! # downloadcraft-engine
 //!
 //! A multi-connection HTTP(S) download engine — the one inside
-//! [CX Downloader](https://github.com/hungry-detective/downloadcraft) — built
+//! [CX Downloader](https://github.com/cathaxor/cx-downloader) — built
 //! on `tokio` and `reqwest`, free to use in your own downloader (MIT).
 //!
 //! What makes it fast and robust:

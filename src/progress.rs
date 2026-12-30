@@ -1049,11 +1049,18 @@ impl ProgressApp {
             reg(10.0),
             pl().dm_dim,
         );
-        // Speed over the last ~30 seconds.
-        let g = at(o, PAD_X, 220.0, PROG_W, 38.0);
-        p.rect_filled(g, 4.0, pl().dm_line);
+        // Speed over the last ~30 seconds (area sparkline + live/avg/peak readouts).
+        let g = at(o, PAD_X, 220.0, PROG_W, 42.0);
+        p.rect_filled(g, 5.0, pl().dm_line);
+        p.rect_stroke(g, 5.0, egui::Stroke::new(1.0_f32, pl().dm_box_bd), egui::StrokeKind::Inside);
         let peak = self.speed_hist.iter().cloned().fold(0.0_f64, f64::max);
         if peak > 0.0 && self.speed_hist.len() > 1 {
+            // 50% horizontal guide line
+            p.hline(
+                (g.left() + 4.0)..=(g.right() - 4.0),
+                g.center().y,
+                egui::Stroke::new(0.75_f32, pl().dm_box_bd.gamma_multiply(0.55)),
+            );
             let n = self.speed_hist.len();
             let pts: Vec<egui::Pos2> = self
                 .speed_hist
@@ -1062,17 +1069,40 @@ impl ProgressApp {
                 .map(|(i, v)| {
                     egui::pos2(
                         g.left() + 2.0 + (g.width() - 4.0) * i as f32 / (n - 1) as f32,
-                        g.bottom() - 3.0 - (g.height() - 6.0) * (*v / peak) as f32,
+                        g.bottom() - 3.0 - (g.height() - 10.0) * (*v / peak) as f32,
                     )
                 })
                 .collect();
-            p.add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, DM_ACC)));
+            // Translucent area fill under the speed curve (convex quads per slice)
+            let fill_col = egui::Color32::from_rgba_unmultiplied(DM_ACC.r(), DM_ACC.g(), DM_ACC.b(), 44);
+            for w in pts.windows(2) {
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        egui::pos2(w[0].x, g.bottom() - 2.0),
+                        w[0],
+                        w[1],
+                        egui::pos2(w[1].x, g.bottom() - 2.0),
+                    ],
+                    fill_col,
+                    egui::Stroke::NONE,
+                ));
+            }
+            p.add(egui::Shape::line(pts, egui::Stroke::new(1.75_f32, DM_ACC)));
+            let now = self.speed_hist.back().copied().unwrap_or(0.0);
+            let avg = self.speed_hist.iter().sum::<f64>() / n as f64;
             p.text(
-                egui::pos2(g.right() - 6.0, g.top() + 4.0),
+                egui::pos2(g.left() + 6.0, g.top() + 3.0),
+                egui::Align2::LEFT_TOP,
+                format!("now {}/s · avg {}/s", format_bytes(now as u64), format_bytes(avg as u64)),
+                reg(8.5),
+                pl().dm_dim,
+            );
+            p.text(
+                egui::pos2(g.right() - 6.0, g.top() + 3.0),
                 egui::Align2::RIGHT_TOP,
                 format!("peak {}/s", format_bytes(peak as u64)),
-                reg(9.0),
-                pl().dm_dim,
+                semi(8.5),
+                DM_ACC,
             );
         } else {
             p.text(g.center(), egui::Align2::CENTER_CENTER, "speed graph appears while downloading", reg(9.5), pl().dm_dim);
@@ -1245,6 +1275,25 @@ impl ProgressApp {
                 );
             }
             ui.ctx().request_repaint_after(Duration::from_millis(150));
+        } else if self.snap.parts.len() > 1 && item.total_bytes.is_some_and(|t| t > 0) && !matches!(item.status, Status::Completed) {
+            // Multi-segment byte-map visualizer: each parallel connection paints
+            // its exact downloaded range along the track (IDM-style segment bar).
+            let total = item.total_bytes.unwrap_or(1) as f64;
+            for (idx, (start, end, done)) in self.snap.parts.iter().enumerate() {
+                if *done == 0 || *end <= *start {
+                    continue;
+                }
+                let span_end = (*start + *done).min(*end);
+                let x0 = track.min.x + (PROG_W as f64 * (*start as f64 / total)) as f32;
+                let x1 = track.min.x + (PROG_W as f64 * (span_end as f64 / total)) as f32;
+                let seg_w = (x1 - x0).max(2.0);
+                let seg_r = egui::Rect::from_min_size(
+                    egui::pos2(x0.clamp(track.min.x, track.max.x - 1.0), track.min.y),
+                    egui::vec2(seg_w.min(track.max.x - x0), PROG_H),
+                );
+                let col = if idx % 2 == 0 { DM_ACC } else { DM_ACC2 };
+                p.rect_filled(seg_r, 2.0, col);
+            }
         } else if frac > 0.0 {
             let w = (PROG_W * frac).max(PROG_H);
             let fill = egui::Rect::from_min_size(track.min, egui::vec2(w, PROG_H));

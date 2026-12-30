@@ -1,4 +1,35 @@
-# CX Downloader 1.3.2 — Full-Suite Security, Engine, UI & Extension Audit Release
+# CX Downloader 1.4.0 — Direct File-Hoster Resolvers, Playlist Picker, FFmpeg Trim/GIF, Live Speed Graphs & Defender Auto-Scan
+
+## What's new in 1.4.0
+
+**Repository Cleanup & Branding Polish**
+- Removed stray/foreign upstream files (`remade-submission/`, `examples/input_probe.rs`, outdated `docs/STORE_LISTING.md` and `docs/ROADMAP.md`) and updated remaining repository links (`crates/downloadcraft-engine/README.md`, `crates/downloadcraft-engine/src/lib.rs`, `PORTABLE-BUILDS.md`, `src/autostart.rs`).
+- Completed the built-in Bengali (`বাংলা`) translation in `lang/bn.json` covering all UI panels, Settings cards, and new v1.4.0 features.
+
+**Windows Defender Auto-Scan (`src/defender.rs`)**
+- Added silent background scanning via Microsoft Defender (`MpCmdRun.exe`, preferring the newest `Platform\<ver>\MpCmdRun.exe` build with `CREATE_NO_WINDOW`) for finished executables, installers, scripts, and archives.
+- Configurable toggle in **Settings → Download Engine → On completion**, plus on-demand right-click **Scan with Windows Defender** on any finished download.
+
+**Direct File-Hoster Resolvers (`src/hosters.rs`, `src/engine.rs`)**
+- Added native direct-download resolvers for **MediaFire**, **Pixeldrain**, **Gofile** (guest token + session cookie), **Buzzheavier** (`hx-redirect`), and **1Fichier** alongside Google Drive — wired cleanly into both size probing and multi-connection downloads.
+
+**Playlist Selective Picker UI (`src/app.rs`)**
+- Upgraded the Video Downloader modal with an interactive **Playlist Selector** when analyzing YouTube playlists or channels: individual video checkboxes, **Select All / Select None**, and optional **`01 - Title`** file numbering.
+
+**Live Speed Graphs & Multi-Segment Visualizer (`src/app.rs`, `src/progress.rs`)**
+- Added a real-time translucent area speed sparkline right inside the main window's bottom status bar.
+- Upgraded the standalone progress window's Speed tab with a translucent shaded area curve + `now` / `avg` / `peak` readouts, and added an IDM-style multi-segment byte-range visualizer bar when parallel connections are active.
+
+**Built-In FFmpeg Quick Tools (`src/app.rs`)**
+- Extended the right-click **Convert** submenu on completed media with **Convert to GIF (10s clip)** (palettegen/paletteuse) and an interactive **Trim video / audio…** modal (`Start`–`End` timestamps, fast `-c copy` stream cut or MP3 audio export).
+
+**Duplicate Detection, Missing-File Cleanup & Backup/Restore (`src/app.rs`, `src/model.rs`, `src/settings.rs`)**
+- Added a **Duplicate Download** dialog (*Open Existing / Re-download / Download as Copy*) whenever adding an already-tracked URL, plus **Tasks → Clean missing files** to remove completed rows whose files no longer exist on disk.
+- Added 1-click **Export Backup (.json)** and **Import Backup (.json)** in both the **File** menu and **Settings → Updates** to portably back up and restore `ui.json`, `queue.json` (with transient session cookies stripped), and `rss.json`.
+
+---
+
+## Included from 1.3.2 — Full-Suite Security, Engine, UI & Extension Audit Release
 
 ## What's new in 1.3.2
 

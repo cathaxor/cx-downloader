@@ -21,36 +21,36 @@
 </p>
 
 <p>
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-Setup-1.3.2.exe">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-Setup-1.4.0.exe">
     <img src="https://img.shields.io/badge/Download-Windows%20Setup%20(.exe)-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Download Windows Setup">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-1.3.2-windows-x64.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-1.4.0-windows-x64.zip">
     <img src="https://img.shields.io/badge/Windows-Portable%20(.zip)-334155?style=for-the-badge&logo=windows&logoColor=white" alt="Download Windows Portable">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-1.3.2-macos-Universal.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-1.4.0-macos-Universal.zip">
     <img src="https://img.shields.io/badge/Download-macOS%20Universal-111827?style=for-the-badge&logo=apple&logoColor=white" alt="Download macOS">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/tag/v1.3.2">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.0">
     <img src="https://img.shields.io/badge/Download-Linux%20(DEB%2FRPM%2FAppImage)-d97706?style=for-the-badge&logo=linux&logoColor=white" alt="Download Linux">
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-Extension-Chrome-Edge-1.3.2.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-Extension-Chrome-Edge-1.4.0.zip">
     <img src="https://img.shields.io/badge/Extension-Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-2563eb?style=flat-square&logo=googlechrome&logoColor=white" alt="Chromium Extension">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-Firefox-1.3.2.xpi">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-Firefox-1.4.0.xpi">
     <img src="https://img.shields.io/badge/Extension-Firefox-ea580c?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Firefox Extension">
   </a>
 </p>
 
 <sub>
   <a href="#-highlights">Highlights</a> ·
-  <a href="#-whats-new-in-v132">What's New</a> ·
+  <a href="#-whats-new-in-v140">What's New</a> ·
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-install--setup">Install</a> ·
   <a href="#-browser-extension">Browser Extension</a> ·
@@ -92,26 +92,30 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🛠️ Built-In Pro Tools</h3>
-      Includes a real <b>BitTorrent & Magnet (BEP 3 / BEP 9)</b> engine, <b>Debrid Unrestrictor</b> (Real-Debrid, AllDebrid, Premiumize), <b>RSS 2.0 / Atom Auto-Downloader</b>, Site Grabber, Archive Auto-Extractor (ZIP/RAR/7z), and a PIN-protected <b>Local Wi-Fi Remote Web Dashboard</b>.
+      <h3>🛠️ Built-In Pro Tools & Direct Hosters</h3>
+      Includes native <b>BitTorrent & Magnet</b>, direct resolvers for <b>Google Drive, MediaFire, Pixeldrain, Gofile, Buzzheavier & 1Fichier</b>, <b>Debrid Unrestrictor</b>, <b>RSS Auto-Downloader</b>, FFmpeg Trim/MP3/GIF tools, Archive Auto-Extractor, and a PIN-protected <b>Wi-Fi Remote Web Dashboard</b>.
     </td>
     <td width="50%" valign="top">
-      <h3>🔒 Offline-First & Security Audited</h3>
-      Zero telemetry, zero ads, DPAPI-encrypted local credentials, mandatory SHA-256 verification on self-updates, hardened FTP/BitTorrent/archive/RPC security guards, and <b>377 automated Rust & extension tests</b>.
+      <h3>🔒 Offline-First, Defender Scan & Audited</h3>
+      Zero telemetry, zero ads, optional silent <b>Windows Defender Auto-Scan</b>, DPAPI-encrypted local credentials, mandatory SHA-256 self-update checks, 1-click JSON Backup/Restore, and <b>385 automated Rust & extension tests</b>.
     </td>
   </tr>
 </table>
 
 ---
 
-## ✨ What's New in `v1.3.2`
+## ✨ What's New in `v1.4.0`
 
-> **Full-Suite Security, Reliability, Engine, Desktop UI & Browser Extension Audit**
+> **Direct File-Hoster Resolvers, Playlist Picker, FFmpeg Trim/GIF Tools, Live Speed Graphs, Windows Defender Auto-Scan & Repository Cleanup**
 
-- **Protocol & Security Hardening**: Hardened BitTorrent path/bencode/BEP 9/BEP 15 validation and fixed multi-file torrent completion accounting; blocked FTP CRLF injection & PASV SSRF; added 7z/RAR extraction bomb & symlink guards; enforced mandatory SHA-256 verification & zip-bomb guards on self-updates; added brute-force lockout & constant-time PIN verification to Remote Dashboard; hardened Debrid token handling, RSS entity parsing, shortcut env-var creation, and `.bat` native-host launchers.
-- **Engine & Stream Reliability**: Fixed `is_video_url()` strict host matching (preventing false matches on `dropbox.com`/`firefox.com`), restored native YouTube engine fallback when `yt-dlp` fails, preserved real extensions (`.mp3`/`.m4a`/`.opus`) on audio-only extractions, added HLS/DASH segment timeouts and capped probe storms, and persisted scrubbed cross-host headers across fallback retries.
-- **Desktop UI & Settings Polish**: Fixed draggable manual sliders, rendered the Queues *"When queue finishes"* dropdown, enabled OS `"system"` theme detection, fixed truncation of Folder Rules (up to 32) and Speed Windows (up to 24), added a **Simultaneous downloads (1–64)** slider in Settings, masked Debrid API keys, fixed Windows Startup persistence & multi-digit slider input, and cached system/IP/browser polling.
-- **Browser Extension Fixes**: Fixed YouTube Trusted Types CSP crash (100% pure DOM badges, zero `innerHTML`), decoupled video detection from regular file downloads, fixed `onCreated`/`onDeterminingFilename` filename races, synced popup filter edits immediately, added Firefox cross-browser `pageFetch` + DASH `SegmentTimeline r="-1"`, and closed idle Chrome offscreen documents.
+- **Direct File-Hoster Resolvers (`src/hosters.rs`)**: Paste share links from **MediaFire, Pixeldrain, Gofile, Buzzheavier, and 1Fichier** (alongside Google Drive) and download straight from the direct binary CDN at full multi-connection speed.
+- **Playlist Selective Picker UI**: Analyzing a YouTube playlist or channel opens an interactive selector with checkboxes, **Select All / Select None**, and optional **`01 - Title`** auto-numbering before queueing.
+- **Live Speed Graphs & Multi-Segment Byte Map**: Added a real-time translucent area speed sparkline right in the main window status bar, upgraded the standalone progress Speed tab with live/avg/peak area rendering, and added an IDM-style multi-segment byte-range visualizer bar.
+- **Built-In FFmpeg Quick Tools**: Right-click any completed video or audio file to **Extract MP3**, **Convert / Compress MP4**, create a **10s GIF clip**, or open the interactive **Trim (Start–End time)** modal with fast stream-copy or MP3 export.
+- **Windows Defender Auto-Scan (`src/defender.rs`)**: Silent background scanning via `MpCmdRun.exe` for finished installers, scripts, and archives (toggleable in **Settings → Download Engine → On completion**) plus on-demand right-click **Scan with Windows Defender**.
+- **Duplicate Detection & Missing-File Cleanup**: Smart **Duplicate Download** dialog (*Open Existing / Re-download / Download as Copy*) + 1-click **Tasks → Clean missing files** to purge dead rows whose files were deleted from disk.
+- **Settings & Queue Backup / Restore**: Export and import all settings, folder rules, speed windows, RSS feeds, and your download list into a single portable `.json` backup (available in **File** menu and **Settings → Updates**).
+- **Complete Bengali (`বাংলা`) UI & Clean Repo**: Expanded `lang/bn.json` with full translations for all new features and removed leftover upstream/stray files from the repository.
 
 📄 Read the complete changelog in **[RELEASE-NOTES.md](RELEASE-NOTES.md)**.
 
@@ -176,12 +180,12 @@
 
 | Platform | Package | Installation |
 | :--- | :--- | :--- |
-| **Windows 10/11** *(Recommended)* | [`CXDownloader-Setup-1.3.2.exe`](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-Setup-1.3.2.exe) | Run the standalone GUI Setup Wizard — embeds `cx-downloader.exe`, offline-ready `yt-dlp.exe`, and Chromium/Firefox extensions, auto-installs missing `FFmpeg` + `Deno`, and sets up shortcuts & primary browser integration. |
-| **Windows 10/11** *(Portable)* | [`CXDownloader-1.3.2-windows-x64.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-1.3.2-windows-x64.zip) | Extract anywhere and double-click `cx-downloader.exe` — zero installation required. |
-| **macOS 12+** *(Universal)* | [`CXDownloader-1.3.2-macos-Universal.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.2/CXDownloader-1.3.2-macos-Universal.zip) | Drag **CX Downloader.app** to Applications (Apple Silicon + Intel). |
-| **Ubuntu / Debian / Mint** | [`cx-downloader_1.3.2_amd64.deb`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.3.2) | `sudo apt install ./cx-downloader_1.3.2_amd64.deb` |
-| **Fedora / RHEL / openSUSE** | [`cx-downloader-1.3.2-1.x86_64.rpm`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.3.2) | `sudo dnf install ./cx-downloader-1.3.2-1.x86_64.rpm` |
-| **Other Linux (x86-64)** | [`CXDownloader-1.3.2-x86_64.AppImage`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.3.2) | `chmod +x CXDownloader-1.3.2-x86_64.AppImage && ./CXDownloader-1.3.2-x86_64.AppImage` |
+| **Windows 10/11** *(Recommended)* | [`CXDownloader-Setup-1.4.0.exe`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-Setup-1.4.0.exe) | Run the standalone GUI Setup Wizard — embeds `cx-downloader.exe`, offline-ready `yt-dlp.exe`, and Chromium/Firefox extensions, auto-installs missing `FFmpeg` + `Deno`, and sets up shortcuts & primary browser integration. |
+| **Windows 10/11** *(Portable)* | [`CXDownloader-1.4.0-windows-x64.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-1.4.0-windows-x64.zip) | Extract anywhere and double-click `cx-downloader.exe` — zero installation required. |
+| **macOS 12+** *(Universal)* | [`CXDownloader-1.4.0-macos-Universal.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.0/CXDownloader-1.4.0-macos-Universal.zip) | Drag **CX Downloader.app** to Applications (Apple Silicon + Intel). |
+| **Ubuntu / Debian / Mint** | [`cx-downloader_1.4.0_amd64.deb`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.0) | `sudo apt install ./cx-downloader_1.4.0_amd64.deb` |
+| **Fedora / RHEL / openSUSE** | [`cx-downloader-1.4.0-1.x86_64.rpm`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.0) | `sudo dnf install ./cx-downloader-1.4.0-1.x86_64.rpm` |
+| **Other Linux (x86-64)** | [`CXDownloader-1.4.0-x86_64.AppImage`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.0) | `chmod +x CXDownloader-1.4.0-x86_64.AppImage && ./CXDownloader-1.4.0-x86_64.AppImage` |
 
 > Your queue, rules, and settings are stored safely in `%APPDATA%\cx_downloader` (Windows), `~/Library/Application Support/cx_downloader` (macOS), or `~/.config/cx_downloader` (Linux) and carry over automatically across upgrades.
 
@@ -204,7 +208,7 @@ No Chrome Web Store or Edge Add-ons upload is required — the extension ships d
    - Toggle **Developer mode** ON, then drag the `browser-extension` folder onto the page *(or click **Load unpacked → Ctrl+V**)*.
    - You can re-run this 1-click flow anytime from **Settings → Browser Integration → Install Extension**.
 2. **Mozilla Firefox**:
-   - Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `browser-extension-firefox/manifest.json` (or `CXDownloader-Firefox-1.3.2.xpi`).
+   - Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `browser-extension-firefox/manifest.json` (or `CXDownloader-Firefox-1.4.0.xpi`).
 
 **Extension Highlights:**
 - **IDM-Style Seamless Hand-Off**: Browser downloads are paused while handed to CX Downloader (along with cookies, referer, headers, and form `POST` body) and resumed cleanly in the browser if the app declines or isn't running. Hold **Alt** while clicking any link to keep it in the browser.
@@ -259,6 +263,8 @@ cx-downloader/
 ├── src/                        # Desktop GUI (egui/wgpu), CLI, installer, protocols, Pro Tools
 │   ├── app.rs                  # Main Fluent UI, queue manager, scheduler, dialogs
 │   ├── engine.rs               # Universal downloader, yt-dlp/FFmpeg/Deno manager, HLS/DASH
+│   ├── hosters.rs              # Direct resolvers: MediaFire, Pixeldrain, Gofile, Buzzheavier, 1Fichier
+│   ├── defender.rs             # Silent Windows Defender (MpCmdRun.exe) auto-scanner
 │   ├── torrent.rs              # Native BEP 3 / BEP 9 / BEP 15 BitTorrent & Magnet engine
 │   ├── remote.rs               # PIN-protected Local Wi-Fi Remote Web Dashboard
 │   ├── debrid.rs / rss.rs      # Debrid Unrestrictor & RSS 2.0 / Atom Auto-Downloader

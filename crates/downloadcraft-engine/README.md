@@ -1,6 +1,6 @@
 # downloadcraft-engine
 
-The download engine behind [Download Craft](https://github.com/hungry-detective/downloadcraft), as a
+The download engine behind [CX Downloader](https://github.com/cathaxor/cx-downloader), as a
 standalone Rust crate you can drop into your own downloader. MIT licensed, async (`tokio` +
 `reqwest`).
 
@@ -22,8 +22,7 @@ idle while there is work left.
 | Server sends an error page | Saved as `movie.mp4` | Refused (`Error::HtmlPage`) |
 | File changed on the server | Old and new bytes stitched together | Size/ETag/Last-Modified checked; starts over cleanly |
 
-Measured on a home connection (100 MB, 8 connections, byte-identical results) against Download
-Craft 0.9.8's fixed-split engine:
+Measured on a home connection (100 MB, 8 connections, byte-identical results) against a fixed-split engine:
 
 | Server | Fixed split | This engine |
 |---|---|---|
@@ -39,7 +38,7 @@ quarter alone.
 
 ```toml
 [dependencies]
-downloadcraft-engine = { git = "https://github.com/hungry-detective/downloadcraft" }
+downloadcraft-engine = { git = "https://github.com/cathaxor/cx-downloader" }
 tokio = { version = "1", features = ["full"] }
 reqwest = "0.12"
 ```

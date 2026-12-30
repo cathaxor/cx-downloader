@@ -57,6 +57,7 @@ struct Settings {
     proxy_url: String,
     timeout_secs: u64,
     max_retries: u32,
+    defender_auto_scan: bool,
     antivirus_cmd: String,
     finish_action: String,
     speed_windows_on: bool,
@@ -145,6 +146,7 @@ impl Default for Settings {
             proxy_url: String::new(),
             timeout_secs: 60,
             max_retries: 10,
+            defender_auto_scan: false,
             antivirus_cmd: String::new(),
             finish_action: "nothing".to_string(),
             speed_windows_on: false,
@@ -212,6 +214,9 @@ fn load() -> Settings {
     str_in("user_agent", &mut s.user_agent);
     str_in("proxy_url", &mut s.proxy_url);
     str_in("antivirus_cmd", &mut s.antivirus_cmd);
+    if let Some(b) = g("defender_auto_scan").and_then(|x| x.as_bool()) {
+        s.defender_auto_scan = cfg!(windows) && b;
+    }
     str_in("finish_action", &mut s.finish_action);
     str_in("rename_template", &mut s.rename_template);
     if let Some(p) = g("ffmpeg_custom_path").and_then(|v|v.as_str()) { s.ffmpeg_custom_path=p.to_string(); }
@@ -425,6 +430,7 @@ fn save(s: &mut Settings) -> bool {
     set(obj, "proxy_url", s.proxy_url.clone().into());
     set(obj, "timeout_secs", s.timeout_secs.into());
     set(obj, "max_retries", s.max_retries.into());
+    set(obj, "defender_auto_scan", s.defender_auto_scan.into());
     set(obj, "antivirus_cmd", s.antivirus_cmd.clone().into());
     set(obj, "finish_action", s.finish_action.clone().into());
     set(obj, "speed_windows_on", s.speed_windows_on.into());
@@ -2935,6 +2941,16 @@ impl SettingsApp {
 
         // ---- On completion ----
         card(ui, "On completion", None, &mut self.open_complete, |ui| {
+            if cfg!(windows) {
+                switch_row(
+                    ui,
+                    "defender_auto_scan",
+                    &mut s.defender_auto_scan,
+                    "Auto-scan downloads with Windows Defender",
+                    "Automatically runs Microsoft Defender (MpCmdRun.exe) silently on finished installers, executables, scripts, and archives.",
+                );
+                ui.add_space(6.0);
+            }
             let mut c = field_row(
                 ui,
                 "av",
@@ -4530,5 +4546,51 @@ impl SettingsApp {
         if go_plugins {
             self.pane = PANE_YTDLP;
         }
+
+        let mut open_backup = true;
+        card(ui, "Backup & Restore", None, &mut open_backup, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            wrapped(
+                ui,
+                "Export all settings, folder rules, speed schedules, RSS feeds, and your download list into one portable JSON file — or restore them on another PC.",
+                reg(9.5),
+                t.muted,
+            );
+            ui.horizontal(|ui| {
+                if btn_icon(ui, "\u{e2c6}", "Export Backup…", false).clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("CX Downloader Backup", &["json"])
+                        .set_file_name("cx_downloader_backup.json")
+                        .set_title("Export Settings & Queue Backup")
+                        .save_file()
+                    {
+                        match crate::model::export_backup_to_path(&path) {
+                            Ok(n) => self.notice = format!("Backup saved ({n} queue items) to {}", path.display()),
+                            Err(e) => self.notice = format!("Backup export failed: {e}"),
+                        }
+                    }
+                }
+                if btn_icon(ui, "\u{e2c4}", "Import Backup…", false).clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("CX Downloader Backup", &["json"])
+                        .set_title("Import Settings & Queue Backup")
+                        .pick_file()
+                    {
+                        match crate::model::import_backup_from_path(&path) {
+                            Ok((ui_ok, q_n, rss_n)) => {
+                                self.s = load();
+                                self.notice = format!(
+                                    "Backup restored (settings: {}, {} downloads, {} RSS feeds).",
+                                    if ui_ok { "yes" } else { "no" },
+                                    q_n,
+                                    rss_n
+                                );
+                            }
+                            Err(e) => self.notice = format!("Backup import failed: {e}"),
+                        }
+                    }
+                }
+            });
+        });
     }
 }

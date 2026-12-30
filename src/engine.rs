@@ -1394,8 +1394,11 @@ pub async fn probe(
     if opts.browser.as_ref().is_some_and(|b| b.is_post()) {
         return (None, false, None, None);
     }
-    // A Drive / Docs link: probe the file it serves, not its web page.
+    // A Drive / Docs link or popular file hoster (MediaFire, Pixeldrain, Gofile,
+    // Buzzheavier, 1Fichier): probe the resolved direct file URL, not its HTML page.
     let drive_target;
+    let mut hoster_opts: Option<EngineOpts> = None;
+    let mut hoster_name: Option<String> = None;
     let url = if crate::gdrive::is_drive_url(url) {
         match crate::gdrive::resolve(client, opts, url).await {
             Ok(u) => {
@@ -1404,9 +1407,27 @@ pub async fn probe(
             }
             Err(_) => return (None, false, None, None),
         }
+    } else if crate::hosters::is_hoster_url(url) {
+        match crate::hosters::resolve(client, url, &opts.user_agent).await {
+            Ok(res) => {
+                let mut o = opts.clone();
+                if let Some(c) = res.cookie {
+                    o.cookie = c;
+                }
+                if let Some(r) = res.referer {
+                    o.referer = r;
+                }
+                hoster_opts = Some(o);
+                hoster_name = res.filename;
+                drive_target = res.url;
+                drive_target.as_str()
+            }
+            Err(_) => return (None, false, None, None),
+        }
     } else {
         url
     };
+    let opts = hoster_opts.as_ref().unwrap_or(opts);
     // Try HEAD first — but ONLY trust success responses. Error pages
     // (403/404 with `Content-Length: 0`) must fall through to the Range
     // fallback: treating 0 as a real total poisons everything downstream
@@ -1430,7 +1451,7 @@ pub async fn probe(
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
-            let disp = disposition_filename(h);
+            let disp = disposition_filename(h).or_else(|| hoster_name.clone());
             if total.is_some() || disp.is_some() {
                 return (total, accept, ctype, disp);
             }
@@ -4499,6 +4520,32 @@ async fn download_inner(
     if crate::gdrive::is_drive_url(&url) {
         let client = opts.build_client()?;
         url = crate::gdrive::resolve(&client, &opts, &url).await?;
+    } else if crate::hosters::is_hoster_url(&url) {
+        shared.set_phase("Resolving hoster link");
+        let client = opts.build_client()?;
+        let res = crate::hosters::resolve(&client, &url, &opts.user_agent).await?;
+        url = res.url;
+        if let Some(c) = res.cookie {
+            opts.cookie = c;
+        }
+        if let Some(r) = res.referer {
+            opts.referer = r;
+        }
+        if let Some(name) = res.filename {
+            let clean = sanitize_filename(&name);
+            if !clean.is_empty() {
+                let candidate = dest.parent().map(|p| p.join(&clean)).unwrap_or_else(|| PathBuf::from(&clean));
+                dest = if opts.allow_rename && candidate.exists() && !opts.overwrite_existing {
+                    crate::model::conflict_free_dest(&candidate)
+                } else {
+                    candidate
+                };
+                if let Some(final_name) = dest.file_name() {
+                    mutex_guard(&shared.resolved_name).replace(final_name.to_string_lossy().to_string());
+                }
+            }
+        }
+        shared.set_phase("");
     }
     // Resolve Vimeo before probing the CDN: a successful fragment response
     // proves nothing about the full video's size or completeness.

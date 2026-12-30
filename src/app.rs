@@ -981,6 +981,18 @@ enum ButtonId {
     VideoToggleSubs,
     VideoTogglePlaylist,
     VideoCookiePick(u8),
+    VideoPlToggle(usize),
+    VideoPlAll,
+    VideoPlNone,
+    VideoPlNumber,
+    DupOpen,
+    DupOverwrite,
+    DupCopy,
+    DupCancel,
+    TrimRun,
+    TrimCancel,
+    TrimToggleCopy,
+    TrimToggleAudio,
 }
 
 /// Checkbox identity for manual routing.
@@ -2312,8 +2324,12 @@ enum RowAct {
     Extract,
     /// The download's own progress window (segments, speed, log).
     ShowProgress,
-    /// Convert a finished file with ffmpeg: 0 = MP3, 1 = MP4, 2 = smaller MP4.
+    /// Convert a finished file with ffmpeg: 0 = MP3, 1 = MP4, 2 = smaller MP4, 3 = GIF clip.
     Convert(u8),
+    /// Trim a finished video/audio clip with FFmpeg (Start - End timestamps).
+    TrimMedia,
+    /// Scan a finished file with Windows Defender (MpCmdRun.exe).
+    ScanDefender,
     Details,
     VerifyChecksum,
 }
@@ -2421,6 +2437,7 @@ pub struct CraftApp {
     max_retries: u32,
     user_agent: String,
     proxy_url: String,
+    defender_auto_scan: bool,
     antivirus_cmd: String,
     finish_action: String,
     /// Extract finished archives (Settings → On completion).
@@ -2491,6 +2508,22 @@ pub struct CraftApp {
     video_cookies_browser: String,
     video_download_subs: bool,
     video_allow_playlist: bool,
+    video_playlist_selected: Vec<bool>,
+    video_playlist_number: bool,
+    // ---- Duplicate download dialog ----
+    show_dup: bool,
+    dup_existing_id: Option<u64>,
+    dup_download_now: bool,
+    // ---- FFmpeg Trim dialog ----
+    show_trim: bool,
+    trim_id: u64,
+    trim_start: String,
+    trim_end: String,
+    trim_fast_copy: bool,
+    trim_audio_only: bool,
+    // ---- Live global speed sparkline (bottom status bar) ----
+    global_speed_hist: std::collections::VecDeque<f64>,
+    global_speed_at: Instant,
     // ---- Background Media Engine Auto-Setup & Auto-Updater ----
     helper_bootstrap_started: bool,
     helper_busy: bool,
@@ -2677,6 +2710,7 @@ impl CraftApp {
             max_retries: 10,
             user_agent: crate::platform::default_user_agent().to_string(),
             proxy_url: String::new(),
+            defender_auto_scan: false,
             antivirus_cmd: String::new(),
             finish_action: "nothing".to_string(),
             extract_auto: false,
@@ -2734,6 +2768,19 @@ impl CraftApp {
             video_cookies_browser: String::new(),
             video_download_subs: false,
             video_allow_playlist: false,
+            video_playlist_selected: Vec::new(),
+            video_playlist_number: true,
+            show_dup: false,
+            dup_existing_id: None,
+            dup_download_now: true,
+            show_trim: false,
+            trim_id: 0,
+            trim_start: "00:00:00".to_string(),
+            trim_end: "00:00:30".to_string(),
+            trim_fast_copy: true,
+            trim_audio_only: false,
+            global_speed_hist: std::collections::VecDeque::with_capacity(64),
+            global_speed_at: Instant::now(),
             helper_bootstrap_started: false,
             helper_busy: false,
             helper_status_text: String::new(),
@@ -3306,6 +3353,7 @@ impl CraftApp {
                 "max_retries": self.max_retries,
                 "user_agent": self.user_agent,
                 "proxy_url": self.proxy_url,
+                "defender_auto_scan": self.defender_auto_scan,
                 "antivirus_cmd": self.antivirus_cmd,
                 "finish_action": self.finish_action,
                 "extract_auto": self.extract_auto,
@@ -3425,6 +3473,9 @@ impl CraftApp {
                     }
                     if let Some(s) = g("antivirus_cmd").and_then(|x| x.as_str()) {
                         self.antivirus_cmd = s.to_string();
+                    }
+                    if let Some(b) = g("defender_auto_scan").and_then(|x| x.as_bool()) {
+                        self.defender_auto_scan = cfg!(windows) && b;
                     }
                     if let Some(s) = g("finish_action").and_then(|x| x.as_str()) {
                         self.finish_action = s.to_string();
@@ -3633,6 +3684,9 @@ impl CraftApp {
             23 => self.start_queue(),
             24 => self.stop_queue(),
             25 => self.open_video_downloader(),
+            26 => self.export_backup(),
+            27 => self.import_backup(),
+            28 => self.clean_missing_files(),
             14 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             19 | 20 | 21 | 22 => {
                 self.theme = match act {
@@ -3659,6 +3713,9 @@ impl CraftApp {
                 ("Import URL list (.txt)…".into(), 11),
                 ("Export list (.txt)…".into(), 12),
                 (String::new(), 0),
+                ("Export Backup (.json)…".into(), 26),
+                ("Import Backup (.json)…".into(), 27),
+                (String::new(), 0),
                 ("Exit".into(), 14),
             ],
             1 => vec![
@@ -3670,6 +3727,7 @@ impl CraftApp {
                 ("Stop queue".into(), 24),
                 ("Remove selected".into(), 6),
                 ("Clear finished".into(), 7),
+                ("Clean missing files".into(), 28),
             ],
             2 => vec![
                 ("Video Downloader…".into(), 25),
@@ -3770,6 +3828,15 @@ impl CraftApp {
                 }
             }
             RowAct::Convert(kind) => self.convert(id, kind),
+            RowAct::TrimMedia => {
+                self.trim_id = id;
+                self.trim_start = "00:00:00".to_string();
+                self.trim_end = "00:00:30".to_string();
+                self.trim_fast_copy = true;
+                self.trim_audio_only = false;
+                self.show_trim = true;
+            }
+            RowAct::ScanDefender => self.scan_with_defender(id),
             RowAct::RefreshAddress => {
                 let Some(d) = self.downloads.iter().find(|d| d.id == id) else { return };
                 let page = d.referer.clone();
@@ -3961,7 +4028,8 @@ impl CraftApp {
         let (suffix, args): (&str, &[&str]) = match kind {
             0 => (".mp3", &["-vn", "-c:a", "libmp3lame", "-q:a", "2"]),
             1 => (".mp4", &["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]),
-            _ => (" (small).mp4", &["-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]),
+            2 => (" (small).mp4", &["-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]),
+            _ => (".gif", &["-t", "10", "-vf", "fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0"]),
         };
         let mut out = src.with_file_name(format!("{stem}{suffix}"));
         if out == src {
@@ -4014,6 +4082,202 @@ impl CraftApp {
             .unwrap_or_else(|e| format!("Convert task failed: {e}"));
             let _ = tx.send(line);
         });
+    }
+
+    /// Trim a completed media file between `trim_start` and `trim_end` with FFmpeg.
+    fn run_trim(&mut self) {
+        let Some(d) = self.downloads.iter().find(|d| d.id == self.trim_id) else {
+            self.show_trim = false;
+            return;
+        };
+        let src = d.dest_path();
+        if !src.is_file() {
+            self.push_log("Trim: file not found on disk.");
+            self.show_trim = false;
+            return;
+        }
+        let start = self.trim_start.trim().to_string();
+        let end = self.trim_end.trim().to_string();
+        let valid_ts = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 16
+                && s.bytes().all(|b| b.is_ascii_digit() || b == b':' || b == b'.')
+        };
+        if !valid_ts(&start) || (!end.is_empty() && !valid_ts(&end)) {
+            self.push_log("Trim: enter valid timestamps (e.g. 00:00:10 and 00:01:00).");
+            return;
+        }
+        let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let orig_ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
+        let out_ext = if self.trim_audio_only { "mp3" } else { orig_ext.as_str() };
+        let out = crate::model::conflict_free_dest(&src.with_file_name(format!("{stem} (trimmed).{out_ext}")));
+        let fast_copy = self.trim_fast_copy && !self.trim_audio_only;
+        let audio_only = self.trim_audio_only;
+        let tx = self.conv_tx.clone();
+        let name = d.filename.clone();
+        self.show_trim = false;
+        self.push_log(format!("Trimming {name} ({start} → {})…", if end.is_empty() { "end" } else { &end }));
+        self.rt.spawn(async move {
+            let ffmpeg = match crate::engine::ffmpeg_path() {
+                Some(p) => p,
+                None => {
+                    let client = crate::engine::helper_client().unwrap_or_else(|_| reqwest::Client::new());
+                    match crate::engine::ensure_ffmpeg(&client).await {
+                        Ok(p) => p,
+                        Err(e) => {
+                            let _ = tx.send(format!("Trim {name} failed: {e:#}"));
+                            return;
+                        }
+                    }
+                }
+            };
+            let line = tokio::task::spawn_blocking(move || {
+                let mut cmd = std::process::Command::new(ffmpeg);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &start, "-i"])
+                    .arg(&src);
+                if !end.is_empty() {
+                    cmd.args(["-to", &end]);
+                }
+                if audio_only {
+                    cmd.args(["-vn", "-c:a", "libmp3lame", "-q:a", "2"]);
+                } else if fast_copy {
+                    cmd.args(["-c", "copy"]);
+                } else {
+                    cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "160k"]);
+                }
+                cmd.arg(&out);
+                match cmd.output() {
+                    Ok(o) if o.status.success() => format!("Trimmed clip saved: {}", out.display()),
+                    Ok(o) => {
+                        let _ = std::fs::remove_file(&out);
+                        let err = String::from_utf8_lossy(&o.stderr);
+                        format!("Trim {name} failed: {}", err.lines().last().unwrap_or("ffmpeg error"))
+                    }
+                    Err(e) => format!("Trim {name} failed: {e}"),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| format!("Trim task failed: {e}"));
+            let _ = tx.send(line);
+        });
+    }
+
+    /// Scan a finished file on disk with Windows Defender (`MpCmdRun.exe`).
+    fn scan_with_defender(&mut self, id: u64) {
+        let Some(d) = self.downloads.iter().find(|d| d.id == id) else { return };
+        let path = d.dest_path();
+        let name = d.filename.clone();
+        if !path.is_file() {
+            self.push_log(format!("Defender scan: {name} is not on disk."));
+            return;
+        }
+        self.spawn_defender_scan(name, path);
+    }
+
+    fn spawn_defender_scan(&mut self, name: String, path: std::path::PathBuf) {
+        let tx = self.conv_tx.clone();
+        self.push_log(format!("Windows Defender: scanning {name}…"));
+        self.rt.spawn_blocking(move || {
+            let msg = match crate::defender::scan_file(&path) {
+                crate::defender::ScanOutcome::Clean => {
+                    format!("Windows Defender: {name} is clean (no threats found).")
+                }
+                crate::defender::ScanOutcome::ThreatFound(detail) => {
+                    notify("CX Downloader — Threat Detected!", &format!("{name}: {detail}"));
+                    format!("⚠ Windows Defender THREAT in {name}: {detail}")
+                }
+                crate::defender::ScanOutcome::Unavailable(why) => {
+                    format!("Windows Defender unavailable: {why}")
+                }
+                crate::defender::ScanOutcome::Error(e) => {
+                    format!("Windows Defender scan error ({name}): {e}")
+                }
+            };
+            let _ = tx.send(msg);
+        });
+    }
+
+    /// Remove all completed entries whose downloaded files no longer exist on disk.
+    fn clean_missing_files(&mut self) {
+        let before = self.downloads.len();
+        self.downloads.retain(|d| {
+            if matches!(d.status, Status::Completed) && !self.tasks.contains_key(&d.id) {
+                d.dest_path().exists()
+            } else {
+                true
+            }
+        });
+        let removed = before.saturating_sub(self.downloads.len());
+        if removed > 0 {
+            self.save_queue();
+            self.push_log(format!("Cleaned {removed} missing-file row(s) from the list."));
+        } else {
+            self.push_log("No missing files found — all completed downloads are on disk.");
+        }
+    }
+
+    fn export_backup(&mut self) {
+        self.save_ui_state();
+        self.save_queue();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CX Downloader Backup", &["json"])
+            .set_file_name("cx_downloader_backup.json")
+            .set_title("Export Settings & Queue Backup")
+            .save_file()
+        else {
+            return;
+        };
+        match crate::model::export_backup_to_path(&path) {
+            Ok(n) => self.push_log(format!("Backup exported ({n} downloads) to {}.", path.display())),
+            Err(e) => self.push_log(format!("Backup export failed: {e}")),
+        }
+    }
+
+    fn import_backup(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CX Downloader Backup", &["json"])
+            .set_title("Import Settings & Queue Backup")
+            .pick_file()
+        else {
+            return;
+        };
+        match crate::model::import_backup_from_path(&path) {
+            Ok((ui_ok, q_n, rss_n)) => {
+                self.load_ui_state();
+                if let Some(qp) = Self::queue_path() {
+                    if let Ok(raw) = std::fs::read_to_string(&qp) {
+                        if let Ok(items) = serde_json::from_str::<Vec<DownloadItem>>(&raw) {
+                            // Keep currently active tasks untouched while restoring queue rows.
+                            let active_ids: std::collections::HashSet<u64> = self.tasks.keys().copied().collect();
+                            let mut merged: Vec<DownloadItem> = self
+                                .downloads
+                                .iter()
+                                .filter(|d| active_ids.contains(&d.id))
+                                .cloned()
+                                .collect();
+                            for it in items {
+                                if !active_ids.contains(&it.id) {
+                                    merged.push(it);
+                                }
+                            }
+                            self.next_id = merged.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+                            self.downloads = merged;
+                        }
+                    }
+                }
+                self.rss_feeds = crate::model::load_rss_feeds();
+                self.push_log(format!(
+                    "Backup restored (settings: {}, {q_n} downloads, {rss_n} RSS feeds).",
+                    if ui_ok { "yes" } else { "no" }
+                ));
+            }
+            Err(e) => self.push_log(format!("Backup import failed: {e}")),
+        }
     }
 
     /// On-demand integrity check for a finished file with a stored SHA-256.
@@ -4434,12 +4698,22 @@ impl CraftApp {
             self.video_save_dir.clone()
         };
 
-        // Playlist mode: queue every extracted entry with the selected quality/options.
+        // Playlist mode: queue only the checked entries with the selected quality/options.
         if meta.playlist_entries.len() > 1 {
             let mut started_ids = Vec::new();
+            let mut seq = 0usize;
             for (idx, entry) in meta.playlist_entries.iter().enumerate() {
+                if !self.video_playlist_selected.get(idx).copied().unwrap_or(true) {
+                    continue;
+                }
+                seq += 1;
                 let clean = crate::engine::sanitize_filename(&entry.title);
-                let fname = format!("{:02} - {}.{target_ext}", idx + 1, if clean.is_empty() { "video" } else { &clean });
+                let base = if clean.is_empty() { "video" } else { &clean };
+                let fname = if self.video_playlist_number {
+                    format!("{seq:02} - {base}.{target_ext}")
+                } else {
+                    format!("{base}.{target_ext}")
+                };
                 let mut item = DownloadItem::new(
                     0,
                     entry.url.clone(),
@@ -4455,10 +4729,15 @@ impl CraftApp {
                     started_ids.push(id);
                 }
             }
+            if started_ids.is_empty() {
+                self.video_error = Some("Select at least one video from the playlist.".to_string());
+                return;
+            }
             self.save_queue();
             self.push_log(format!(
-                "Queued playlist ({} videos): {} ({quality_pref})",
+                "Queued playlist ({} of {} videos): {} ({quality_pref})",
                 started_ids.len(),
+                meta.playlist_entries.len(),
                 meta.title
             ));
             self.show_video_dialog = false;
@@ -4556,6 +4835,7 @@ impl CraftApp {
                             let _ = tx.send(res);
                         });
                     }
+                    self.video_playlist_selected = vec![true; meta.playlist_entries.len()];
                     self.video_metadata = Some(meta);
                     self.video_selected_format = 0;
                     self.video_error = None;
@@ -4750,6 +5030,92 @@ impl CraftApp {
                             });
                         });
 
+                    if meta.playlist_entries.len() > 1 {
+                        ui.add_space(6.0);
+                        let sel_n = self
+                            .video_playlist_selected
+                            .iter()
+                            .take(meta.playlist_entries.len())
+                            .filter(|b| **b)
+                            .count();
+                        msection(
+                            ui,
+                            &format!(
+                                "PLAYLIST SELECTOR ({sel_n} / {} SELECTED)",
+                                meta.playlist_entries.len()
+                            ),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                            let r_all = mchip(ui, &self.man, "Select All", sel_n == meta.playlist_entries.len());
+                            self.hits.push((HitKind::Btn(ButtonId::VideoPlAll), r_all));
+                            let r_none = mchip(ui, &self.man, "Select None", sel_n == 0);
+                            self.hits.push((HitKind::Btn(ButtonId::VideoPlNone), r_none));
+                            let r_num = mchip(ui, &self.man, "Number files (01 - Title)", self.video_playlist_number);
+                            self.hits.push((HitKind::Btn(ButtonId::VideoPlNumber), r_num));
+                        });
+                        ui.add_space(4.0);
+                        egui::Frame::new()
+                            .fill(pl().surface_lt)
+                            .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
+                            .corner_radius(6.0)
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("video_playlist_picker")
+                                    .max_height(132.0)
+                                    .show(ui, |ui| {
+                                        for (idx, entry) in meta.playlist_entries.iter().enumerate() {
+                                            let checked = self.video_playlist_selected.get(idx).copied().unwrap_or(true);
+                                            let (row_r, _) = ui.allocate_exact_size(
+                                                egui::vec2((full - 24.0).max(160.0), 22.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            let hov = self.man.hover(&row_r);
+                                            if hov {
+                                                ui.painter().rect_filled(row_r, 4.0, pl().surface);
+                                            }
+                                            let cb = egui::Rect::from_min_size(
+                                                egui::pos2(row_r.min.x + 4.0, row_r.center().y - 7.0),
+                                                egui::vec2(14.0, 14.0),
+                                            );
+                                            ui.painter().rect(
+                                                cb,
+                                                3.0,
+                                                if checked { pl().primary } else { pl().dm_trough },
+                                                egui::Stroke::new(1.0_f32, if checked { pl().primary } else { pl().dm_box_bd }),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            if checked {
+                                                ui.painter().text(
+                                                    cb.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    MI_CHECK,
+                                                    crate::fonts::icon(11.0),
+                                                    egui::Color32::WHITE,
+                                                );
+                                            }
+                                            let label = format!("{:02}. {}", idx + 1, entry.title);
+                                            let shown = truncate_to_width(
+                                                ui.painter(),
+                                                &label,
+                                                egui::FontId::proportional(11.5),
+                                                pl().txt,
+                                                (row_r.width() - 28.0).max(40.0),
+                                            );
+                                            ui.painter().text(
+                                                egui::pos2(row_r.min.x + 24.0, row_r.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                shown,
+                                                egui::FontId::proportional(11.5),
+                                                if checked { pl().txt } else { pl().dim },
+                                            );
+                                            self.hits.push((HitKind::Btn(ButtonId::VideoPlToggle(idx)), row_r));
+                                        }
+                                    });
+                            });
+                    }
+
                     ui.add_space(6.0);
                     msection(ui, "AVAILABLE FORMATS & QUALITY");
                     ui.horizontal_wrapped(|ui| {
@@ -4804,6 +5170,186 @@ impl CraftApp {
             });
 
         self.show_video_dialog = open && self.show_video_dialog;
+    }
+
+    /// Force-queue the current Add dialog entry as a new numbered copy when the
+    /// user chooses "Download as Copy" in the Duplicate Download modal.
+    fn commit_add_as_copy(&mut self, download: bool) {
+        if self.add_file.trim().is_empty() {
+            self.add_file = filename_from_url(&self.add_url);
+        }
+        if self.add_dir.trim().is_empty() {
+            self.add_dir = dirs::download_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| crate::model::default_download_dir().to_string_lossy().into_owned());
+        }
+        let final_dir = self.save_dir_for(&self.add_file);
+        let raw_dest = std::path::Path::new(&final_dir).join(self.add_file.trim());
+        let unique = crate::model::conflict_free_dest(&raw_dest);
+        let fname = unique
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.add_file.trim().to_string());
+        let mut item = DownloadItem::new(
+            0,
+            self.add_url.trim().to_string(),
+            fname,
+            final_dir,
+            self.add_conns,
+        );
+        item.referer = self.add_referer.clone();
+        item.cookie = self.add_cookie.clone();
+        item.extra_headers = std::mem::take(&mut self.add_headers);
+        item.browser = self.add_browser.take();
+        item.mirrors = std::mem::take(&mut self.add_mirrors);
+        item.username = self.add_user.clone();
+        item.password = self.add_pass.clone();
+        item.checksum_sha256 = crate::model::normalize_sha256(&self.add_checksum);
+        item.overwrite_existing = false;
+        item.quality_pref = self.add_quality.trim().to_string();
+        item.total_bytes = self.probe_size.filter(|s| *s > 0);
+        if !self.persist_new_item(&mut item) {
+            self.push_log("Add copy: failed to persist download.");
+            return;
+        }
+        let id = item.id;
+        self.downloads.retain(|d| d.id != id);
+        self.downloads.push(item);
+        self.save_queue();
+        self.push_log(format!("Queued duplicate as numbered copy #{id}."));
+        self.add_url.clear();
+        self.add_file.clear();
+        self.add_checksum.clear();
+        self.add_quality.clear();
+        self.clear_add_credentials();
+        if download {
+            self.queue_running = true;
+            self.start(id);
+        }
+    }
+
+    fn render_dup_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_dup {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_dup = false;
+            return;
+        }
+        let info = self
+            .dup_existing_id
+            .and_then(|eid| self.downloads.iter().find(|d| d.id == eid))
+            .map(|d| (d.filename.clone(), d.status.label(), d.dest_path().display().to_string(), d.dest_path().exists()));
+        let Some((name, status_lbl, path_str, exists)) = info else {
+            self.show_dup = false;
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(crate::i18n::t("Duplicate Download"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([460.0, 210.0])
+            .frame(modal_frame())
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.label(
+                    egui::RichText::new("This URL is already in your download list.")
+                        .size(13.0)
+                        .strong()
+                        .color(pl().txt),
+                );
+                egui::Frame::new()
+                    .fill(pl().surface_lt)
+                    .stroke(egui::Stroke::new(1.0_f32, pl().card_bd))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(&name).size(12.5).strong().color(pl().txt));
+                        ui.label(egui::RichText::new(format!("Status: {status_lbl}")).size(11.0).color(pl().dim));
+                        ui.label(egui::RichText::new(&path_str).size(10.5).color(pl().dim));
+                    });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    let open_lbl = if exists { "Open Existing" } else { "Open Folder" };
+                    let r_open = mbutton(ui, &self.man, open_lbl, 118.0, 32.0, true);
+                    self.hits.push((HitKind::Btn(ButtonId::DupOpen), r_open));
+                    let r_over = mbutton(ui, &self.man, "Re-download", 112.0, 32.0, false);
+                    self.hits.push((HitKind::Btn(ButtonId::DupOverwrite), r_over));
+                    let r_copy = mbutton(ui, &self.man, "Download as Copy", 132.0, 32.0, false);
+                    self.hits.push((HitKind::Btn(ButtonId::DupCopy), r_copy));
+                    let r_cancel = mbutton(ui, &self.man, "Cancel", 74.0, 32.0, false);
+                    self.hits.push((HitKind::Btn(ButtonId::DupCancel), r_cancel));
+                });
+            });
+        self.show_dup = open && self.show_dup;
+    }
+
+    fn render_trim_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_trim {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_trim = false;
+            return;
+        }
+        let name = self
+            .downloads
+            .iter()
+            .find(|d| d.id == self.trim_id)
+            .map(|d| d.filename.clone())
+            .unwrap_or_default();
+        if name.is_empty() {
+            self.show_trim = false;
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(crate::i18n::t("Trim video / audio…"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([430.0, 240.0])
+            .frame(modal_frame())
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.label(egui::RichText::new(&name).size(12.5).strong().color(pl().txt));
+                ui.label(
+                    egui::RichText::new("Enter timestamps as HH:MM:SS, MM:SS, or seconds. Leave End empty to keep until the end.")
+                        .size(11.0)
+                        .color(pl().dim),
+                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.vertical(|ui| {
+                        msection(ui, "START TIME");
+                        let r_s = mfield(ui, "trim_start_field", &mut self.trim_start, "00:00:00", 180.0);
+                        self.hits.push((HitKind::Field("trim_start_field"), r_s));
+                    });
+                    ui.vertical(|ui| {
+                        msection(ui, "END TIME");
+                        let r_e = mfield(ui, "trim_end_field", &mut self.trim_end, "00:00:30", 180.0);
+                        self.hits.push((HitKind::Field("trim_end_field"), r_e));
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let r_cp = mchip(ui, &self.man, "Fast stream copy (no re-encode)", self.trim_fast_copy);
+                    self.hits.push((HitKind::Btn(ButtonId::TrimToggleCopy), r_cp));
+                    let r_au = mchip(ui, &self.man, "Export audio only (MP3)", self.trim_audio_only);
+                    self.hits.push((HitKind::Btn(ButtonId::TrimToggleAudio), r_au));
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let r_go = mbutton(ui, &self.man, "Trim & Save", 120.0, 32.0, true);
+                    self.hits.push((HitKind::Btn(ButtonId::TrimRun), r_go));
+                    let r_can = mbutton(ui, &self.man, "Cancel", 80.0, 32.0, false);
+                    self.hits.push((HitKind::Btn(ButtonId::TrimCancel), r_can));
+                });
+            });
+        self.show_trim = open && self.show_trim;
     }
 
     /// Recompute the live scheduler cap from speed windows (P3.4).
@@ -6327,6 +6873,9 @@ impl CraftApp {
         self.stats_at = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap_or_else(Instant::now);
         if self.sounds {
             crate::platform::play_sound(true);
+        }
+        if cfg!(windows) && self.defender_auto_scan && crate::defender::should_auto_scan(path) {
+            self.spawn_defender_scan(name.to_string(), path.to_path_buf());
         }
         if !self.antivirus_cmd.trim().is_empty() {
             match crate::platform::antivirus_command(&self.antivirus_cmd,path) {
@@ -7877,6 +8426,18 @@ impl eframe::App for CraftApp {
                         let active = self.tasks.len();
                         let total = self.downloads.len();
                         let total_speed: f64 = self.downloads.iter().map(|d| d.speed_bps).sum();
+                        if self.global_speed_at.elapsed() >= std::time::Duration::from_millis(400) {
+                            self.global_speed_at = Instant::now();
+                            if total_speed > 0.0 || !self.global_speed_hist.is_empty() {
+                                self.global_speed_hist.push_back(total_speed);
+                                while self.global_speed_hist.len() > 60 {
+                                    self.global_speed_hist.pop_front();
+                                }
+                                if self.global_speed_hist.iter().all(|v| *v <= 0.0) {
+                                    self.global_speed_hist.clear();
+                                }
+                            }
+                        }
                         ui.label(
                             egui::RichText::new(format!("{active} downloading · {total} in list"))
                                 .size(11.0)
@@ -7889,6 +8450,40 @@ impl eframe::App for CraftApp {
                                     .strong()
                                     .color(pl().success),
                             );
+                        }
+                        // Live global speed area sparkline when transfers are active.
+                        let g_peak = self.global_speed_hist.iter().cloned().fold(0.0_f64, f64::max);
+                        if g_peak > 0.0 && self.global_speed_hist.len() > 1 {
+                            let (g_rect, _) = ui.allocate_exact_size(egui::vec2(84.0, 16.0), egui::Sense::hover());
+                            let gp = ui.painter();
+                            gp.rect_filled(g_rect, 3.0, pl().surface_lt);
+                            let n = self.global_speed_hist.len();
+                            let pts: Vec<egui::Pos2> = self
+                                .global_speed_hist
+                                .iter()
+                                .enumerate()
+                                .map(|(i, v)| {
+                                    egui::pos2(
+                                        g_rect.left() + 1.0 + (g_rect.width() - 2.0) * i as f32 / (n - 1) as f32,
+                                        g_rect.bottom() - 1.5 - (g_rect.height() - 3.0) * (*v / g_peak) as f32,
+                                    )
+                                })
+                                .collect();
+                            let accent = pl().success;
+                            let fill = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48);
+                            for w in pts.windows(2) {
+                                gp.add(egui::Shape::convex_polygon(
+                                    vec![
+                                        egui::pos2(w[0].x, g_rect.bottom() - 1.0),
+                                        w[0],
+                                        w[1],
+                                        egui::pos2(w[1].x, g_rect.bottom() - 1.0),
+                                    ],
+                                    fill,
+                                    egui::Stroke::NONE,
+                                ));
+                            }
+                            gp.add(egui::Shape::line(pts, egui::Stroke::new(1.3_f32, accent)));
                         }
                         if let Some(h) = &self.remote_handle {
                             if h.running.load(Ordering::SeqCst) {
@@ -8575,6 +9170,8 @@ impl eframe::App for CraftApp {
             || self.show_queues
             || self.show_grabber
             || self.show_video_dialog
+            || self.show_dup
+            || self.show_trim
             || self.show_about
             || self.details_id.is_some()
         {
@@ -9262,6 +9859,8 @@ impl eframe::App for CraftApp {
         }
 
         self.render_video_modal(ctx);
+        self.render_dup_modal(ctx);
+        self.render_trim_modal(ctx);
 
         if self.zip_pick.is_some() {
             let mut open = true;
@@ -10751,8 +11350,10 @@ impl CraftApp {
                 _ => false,
             };
             if !dead {
-                self.show_add = true;
-                self.push_log("Add download: that URL is already queued.");
+                self.show_add = false;
+                self.dup_existing_id = Some(self.downloads[pos].id);
+                self.dup_download_now = download;
+                self.show_dup = true;
                 return;
             }
         }
@@ -10942,6 +11543,68 @@ impl CraftApp {
                 const BROWSERS: &[&str] = &["", "chrome", "edge", "firefox", "brave"];
                 if let Some(b) = BROWSERS.get(ci as usize) {
                     self.video_cookies_browser = (*b).to_string();
+                }
+            }
+            ButtonId::VideoPlToggle(idx) => {
+                if let Some(slot) = self.video_playlist_selected.get_mut(idx) {
+                    *slot = !*slot;
+                }
+            }
+            ButtonId::VideoPlAll => {
+                for b in &mut self.video_playlist_selected {
+                    *b = true;
+                }
+            }
+            ButtonId::VideoPlNone => {
+                for b in &mut self.video_playlist_selected {
+                    *b = false;
+                }
+            }
+            ButtonId::VideoPlNumber => {
+                self.video_playlist_number = !self.video_playlist_number;
+            }
+            ButtonId::DupOpen => {
+                if let Some(eid) = self.dup_existing_id {
+                    if let Some(d) = self.downloads.iter().find(|d| d.id == eid) {
+                        let p = d.dest_path();
+                        if p.exists() {
+                            open_path(&p, false);
+                        } else {
+                            open_path(&p, true);
+                        }
+                    }
+                }
+                self.show_dup = false;
+            }
+            ButtonId::DupOverwrite => {
+                let eid = self.dup_existing_id;
+                self.show_dup = false;
+                if let Some(id) = eid {
+                    self.redownload(id);
+                }
+            }
+            ButtonId::DupCopy => {
+                let dl_now = self.dup_download_now;
+                self.show_dup = false;
+                self.commit_add_as_copy(dl_now);
+            }
+            ButtonId::DupCancel => {
+                self.show_dup = false;
+            }
+            ButtonId::TrimRun => self.run_trim(),
+            ButtonId::TrimCancel => {
+                self.show_trim = false;
+            }
+            ButtonId::TrimToggleCopy => {
+                self.trim_fast_copy = !self.trim_fast_copy;
+                if self.trim_fast_copy {
+                    self.trim_audio_only = false;
+                }
+            }
+            ButtonId::TrimToggleAudio => {
+                self.trim_audio_only = !self.trim_audio_only;
+                if self.trim_audio_only {
+                    self.trim_fast_copy = false;
                 }
             }
             ButtonId::GrabStart => self.start_grab(),
@@ -11320,13 +11983,18 @@ impl CraftApp {
                     sub.push((t("Same quality"), "MP4", Convert(1)));
                 }
                 sub.push((t("Smaller file"), "720p", Convert(2)));
+                sub.push((t("Convert to GIF (clip)"), "GIF", Convert(3)));
             }
+            sub.push((t("Trim video / audio…"), "TRIM", TrimMedia));
             if !sub.is_empty() {
                 v.push(CtxEntry::Sub { label: t("Convert"), icon: MI_TRANSFORM, key: 0, items: sub });
             }
         }
         if matches!(d.status, Status::Completed) && crate::archive::volume_of(&d.filename).is_some() {
             v.push(item("Extract", MI_UNARCHIVE, "", Extract));
+        }
+        if cfg!(windows) && matches!(d.status, Status::Completed) {
+            v.push(item("Scan with Windows Defender", MI_VERIFIED, "", ScanDefender));
         }
         if ext == "zip" && d.url.starts_with("http") {
             v.push(item("ZIP: pick files…", MI_UNARCHIVE, "", ZipPick));
@@ -11485,6 +12153,8 @@ impl CraftApp {
             || self.show_queues
             || self.show_grabber
             || self.show_video_dialog
+            || self.show_dup
+            || self.show_trim
             || self.show_about
             || self.details_id.is_some();
         let mut hover_dbg = "-".to_string();

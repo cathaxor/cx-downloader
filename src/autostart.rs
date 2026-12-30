@@ -102,8 +102,8 @@ mod tests {
 
     #[test]
     fn the_run_value_quotes_the_path_and_marks_the_launch() {
-        let c = command_for(std::path::Path::new(r"D:\Apps\Download Craft\download_craft.exe"));
-        assert_eq!(c, r#""D:\Apps\Download Craft\download_craft.exe" --startup"#);
+        let c = command_for(std::path::Path::new(r"D:\Apps\CX Downloader\cx-downloader.exe"));
+        assert_eq!(c, r#""D:\Apps\CX Downloader\cx-downloader.exe" --startup"#);
         assert!(is_startup_launch(&["x".into(), "--startup".into()]));
         assert!(!is_startup_launch(&["x".into()]));
     }

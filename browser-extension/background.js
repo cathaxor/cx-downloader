@@ -14,8 +14,8 @@ let lastFallbackError = "";
 // content script are rejected with a "reload the tab" error instead of
 // failing mysteriously (their extension APIs are gone after a reload).
 const EXT_VER = (() => {
-  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.3.2"; }
-  catch (e) { return "1.3.2"; }
+  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.4.0"; }
+  catch (e) { return "1.4.0"; }
 })();
 
 // Never observe, sniff, or interfere with traffic initiated by VPNs or any other extension.
