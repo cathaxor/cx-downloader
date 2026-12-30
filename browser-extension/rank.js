@@ -404,26 +404,26 @@
         muted: "#94a3b8",
         accent: "#2563eb",
         accentLight: "rgba(37,99,235,.10)",
-        shadow: "0 12px 32px rgba(15,23,42,.18)",
-        thumbBg: "linear-gradient(135deg,#c7d2fe,#a5b4fc)",
-        toggleBorder: "rgba(15,23,42,.2)",
+        shadow: "0 12px 32px rgba(15,23,42,.14), 0 2px 6px rgba(15,23,42,.06)",
+        thumbBg: "linear-gradient(135deg,#dbeafe,#bfdbfe)",
+        toggleBorder: "rgba(15,23,42,.16)",
         toggle: "☾",
       };
     }
     return {
       mode: "dark",
-      bg: "#000000",
-      card: "#0a0a0a",
-      hover: "#161616",
-      border: "#292929",
-      text: "#ffffff",
-      dim: "#888888",
-      muted: "#666666",
-      accent: "#ffffff",
-      accentLight: "rgba(255,255,255,.14)",
-      shadow: "0 8px 32px rgba(0,0,0,.7)",
-      thumbBg: "#1a1a1a",
-      toggleBorder: "#292929",
+      bg: "#0d1117",
+      card: "#11161f",
+      hover: "#192231",
+      border: "#1f293a",
+      text: "#f1f5f9",
+      dim: "#8b97ad",
+      muted: "#64748b",
+      accent: "#2f81f7",
+      accentLight: "rgba(47,129,247,.16)",
+      shadow: "0 14px 36px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.32)",
+      thumbBg: "#131924",
+      toggleBorder: "#2d3b52",
       toggle: "☀",
     };
   }
@@ -454,21 +454,15 @@
       else if (k === "chipmini") { el.style.background = T.hover; el.style.color = T.dim; }
       else if (k === "btn") { el.style.background = T.card; el.style.borderColor = T.border; el.style.color = T.text; }
       else if (k === "btnp") {
-        if (T.mode === "dark") {
-          el.style.background = "#1c1c1c";
-          el.style.borderColor = "#333333";
-          el.style.color = "#ffffff";
-        } else {
-          el.style.background = "#2563eb";
-          el.style.borderColor = "#2563eb";
-          el.style.color = "#ffffff";
-        }
+        el.style.background = "#2563eb";
+        el.style.borderColor = "#3b82f6";
+        el.style.color = "#ffffff";
       }
       else if (k === "badge") { el.style.background = T.accentLight; el.style.color = T.accent; }
       else if (k === "item") {
         const sel = !!el.getAttribute("data-dc-sel");
-        el.style.background = sel ? (T.mode === "dark" ? "rgba(255,255,255,.14)" : T.accentLight) : T.card;
-        el.style.borderColor = sel ? (T.mode === "dark" ? "#ffffff" : T.accent) : T.border;
+        el.style.background = sel ? T.accentLight : T.card;
+        el.style.borderColor = sel ? T.accent : T.border;
         el.style.color = T.text;
       } else if (k === "arrow") {
         const side = el.getAttribute("data-dc-arrow") === "bottom" ? "bottom" : "top";

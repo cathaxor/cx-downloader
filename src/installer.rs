@@ -19,6 +19,7 @@ pub static NvOptimusEnablement: u32 = 0x00000000;
 #[used]
 pub static AmdPowerXpressRequestHighPerformance: i32 = 0;
 
+mod browser_ext;
 mod gpu;
 mod winreg;
 
@@ -88,6 +89,8 @@ struct InstallerApp {
     register_browsers: bool,
     start_with_windows: bool,
     install_media_engine: bool,
+    primary_browser: browser_ext::PrimaryBrowser,
+    install_primary_browser_ext: bool,
     launch_after_install: bool,
     progress: f32,
     status_text: String,
@@ -119,6 +122,8 @@ impl Default for InstallerApp {
             register_browsers: true,
             start_with_windows: false,
             install_media_engine: true,
+            primary_browser: browser_ext::detect_primary_browser(),
+            install_primary_browser_ext: true,
             launch_after_install: true,
             progress: 0.0,
             status_text: "Ready to install".to_string(),
@@ -419,14 +424,33 @@ impl InstallerApp {
                     .size(12.5)
                     .color(egui::Color32::from_rgb(180, 180, 180)),
             );
-            ui.add_space(20.0);
+            ui.add_space(14.0);
 
             ui.checkbox(&mut self.launch_after_install, "Launch CX Downloader now");
+            if self.register_browsers {
+                ui.add_space(4.0);
+                let ext_label = format!(
+                    "Set up browser extension in {} (detected primary browser)",
+                    self.primary_browser.label()
+                );
+                ui.checkbox(&mut self.install_primary_browser_ext, ext_label);
+            }
         });
 
-        ui.add_space(30.0);
+        ui.add_space(22.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if primary_btn(ui, "Finish", 112.0).clicked() {
+                if self.register_browsers && self.install_primary_browser_ext {
+                    let ext_folder = if self.primary_browser.is_firefox() {
+                        PathBuf::from(&self.dest_dir).join("browser-extension-firefox")
+                    } else {
+                        PathBuf::from(&self.dest_dir).join("browser-extension")
+                    };
+                    let _ = browser_ext::launch_primary_browser_extension_install(
+                        self.primary_browser,
+                        &ext_folder,
+                    );
+                }
                 if self.launch_after_install {
                     let exe = PathBuf::from(&self.dest_dir).join("cx-downloader.exe");
                     let _ = std::process::Command::new(exe).spawn();
@@ -1124,11 +1148,12 @@ fn perform_installation(
         }
     }
 
-    // 3. Register browser native host
+    // 3. Register browser native host & official store external-extension entries
     if register_browsers {
         #[cfg(windows)]
         {
             let _ = register_browser_native_hosts(&installed_exe);
+            let _ = browser_ext::register_store_external_extensions();
         }
     }
 
@@ -1310,6 +1335,7 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
         for k in keys {
             let _ = winreg::native::delete_hkcu_key(k);
         }
+        browser_ext::unregister_store_external_extensions();
     }
 
     // 6. Optionally clean user data and configuration

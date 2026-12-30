@@ -20,6 +20,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CX_EMBED_EXE");
     println!("cargo:rerun-if-env-changed=CX_EMBED_EXT");
     println!("cargo:rerun-if-env-changed=CX_EMBED_YTDLP");
+    println!("cargo:rerun-if-env-changed=CX_CHROME_STORE_ID");
+    println!("cargo:rerun-if-env-changed=CX_EDGE_STORE_ID");
+    println!("cargo:rerun-if-env-changed=CX_FIREFOX_AMO_URL");
 
     if let Err(e) = stage_installer_payload() {
         println!("cargo:warning=installer payload not embedded: {e}");

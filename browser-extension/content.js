@@ -11,8 +11,6 @@
     try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.1"; }
     catch (e) { return "1.2.1"; }
   })();
-  // Set to `true` ONLY in the Chrome Web Store build (`scripts/build-cws.ps1`).
-  const CWS_RESTRICTED = false;
   // Promise-style calls (the `await api.*` one below) go through this handle
   // so one file serves both engines: Firefox exposes the promise-returning
   // `browser` namespace, Chrome only has `chrome` (promise-capable under MV3).
@@ -96,7 +94,6 @@
   // YouTube's visitor id from the page's config script: yt-dlp can use it to
   // get past a bot check when there are no cookies (the app retries with it).
   function ytVisitorData() {
-    if (CWS_RESTRICTED) return null;
     try {
       if (!/(^|\.)youtube\.com$/i.test(location.hostname)) return null;
       for (const s of document.scripts) {
@@ -109,7 +106,6 @@
   }
 
   function ytVideoId() {
-    if (CWS_RESTRICTED) return null;
     try {
       const u = new URL(location.href);
       if (u.hostname.endsWith("youtube.com")) {
@@ -1760,15 +1756,16 @@
     const bar = host && host.shadowRoot && host.shadowRoot.querySelector(".bar");
     if (!bar) return;
     const set = (k, v) => bar.style.setProperty(k, v);
-    set("--bg", "#0f0f12");
-    set("--glass", "rgba(12,12,15,.92)");
-    set("--acc", "rgba(255,255,255,.14)");
-    set("--fg", "#ffffff");
-    set("--line", "rgba(255,255,255,.16)");
-    set("--hover", "rgba(255,255,255,.08)");
-    set("--dim", "#a1a1aa");
-    set("--ok", "#4ade80");
-    set("--shadow", "0 6px 20px rgba(0,0,0,.55)");
+    set("--bg", "#0d1117");
+    set("--glass", "rgba(13,17,23,.86)");
+    set("--acc", "linear-gradient(135deg,#2563eb,#38bdf8)");
+    set("--fg", "#f1f5f9");
+    set("--line", "rgba(148,163,184,.22)");
+    set("--line-hi", "rgba(56,189,248,.42)");
+    set("--hover", "rgba(255,255,255,.07)");
+    set("--dim", "#94a3b8");
+    set("--ok", "#34d399");
+    set("--shadow", "0 8px 24px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.07)");
     set("--x-bg", "rgba(239,68,68,.18)");
     set("--x-fg", "#fca5a5");
     host.style.colorScheme = "dark";
@@ -1791,10 +1788,12 @@
     style.textContent = `
       * { box-sizing:border-box; }
       .bar { display:inline-flex;align-items:center;gap:2px;width:max-content;max-width:100%;height:34px;
-        padding:0 4px;overflow:hidden;border:1px solid var(--line);border-radius:17px;background:var(--glass);
-        box-shadow:var(--shadow);font:12px/1.2 system-ui,sans-serif;
+        padding:0 5px;overflow:hidden;border:1px solid var(--line);border-radius:17px;background:var(--glass);
+        backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+        box-shadow:var(--shadow);font:12px/1.2 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
         /* See-through until pointed at: the video stays visible. */
-        opacity:.32;transition:opacity .15s ease; }
+        opacity:.44;transform:translateZ(0);
+        transition:opacity .22s cubic-bezier(0.22,1,0.36,1), border-color .22s cubic-bezier(0.22,1,0.36,1), box-shadow .22s cubic-bezier(0.22,1,0.36,1), transform .2s cubic-bezier(0.22,1,0.36,1); }
       :host(:hover) .bar, .bar:focus-within, :host([data-dc-awake]) .bar { opacity:1; }
       /* Compact (Shorts): just the round arrow; pointing at it opens the
          whole bar. */
@@ -1802,22 +1801,25 @@
       :host([data-dc-compact]:not(:hover)) .bar:not(:focus-within) .download { padding:0 4px; }
       :host([data-dc-compact]:not(:hover)) .bar:not(:focus-within) { padding:0 1px; }
       /* Shorts: hidden while the feed scrolls, back for the next Short. */
-      :host([data-dc-scrolling]) .bar { opacity:0 !important; pointer-events:none; transition:opacity .1s ease; }
+      :host([data-dc-scrolling]) .bar { opacity:0 !important; pointer-events:none; transition:opacity .12s ease; }
       button { all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;cursor:pointer;
-        color:var(--fg);background:transparent;font:600 12.5px/1.2 system-ui,sans-serif; }
+        color:var(--fg);background:transparent;font:600 12.5px/1.2 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+        transition:background-color .16s cubic-bezier(0.22,1,0.36,1), color .16s ease, transform .14s cubic-bezier(0.22,1,0.36,1); }
+      button:active { transform:scale(0.95); }
       /* Pointing anywhere at the bar lights the whole bar (one control);
-         only × keeps a hover of its own. */
-      :host(:hover) .bar { box-shadow:var(--shadow), inset 0 0 0 999px var(--hover); }
-      button:focus-visible { outline:2px solid var(--acc);outline-offset:-2px; }
+         only × and ▾ keep subtle hovers of their own. */
+      :host(:hover) .bar { border-color:var(--line-hi); box-shadow:var(--shadow), inset 0 0 0 999px var(--hover); }
+      button:focus-visible { outline:2px solid #38bdf8;outline-offset:-2px; }
       .grip { flex:0 0 0;width:0;opacity:0;height:26px;border-radius:13px;cursor:grab;color:var(--dim);touch-action:none;
-        transition:width .15s ease,opacity .15s ease; }
+        transition:width .2s cubic-bezier(0.22,1,0.36,1), opacity .2s ease; }
       :host(:hover) .grip, .bar:focus-within .grip { flex-basis:16px;width:16px;opacity:1; }
       .grip:active { cursor:grabbing; }
-      .download { touch-action:none;flex:0 0 auto;gap:7px;height:28px;padding:0 12px 0 5px;border-radius:14px; }
-      .dot { width:18px;height:18px;border-radius:9px;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;flex:none; }
-      .label { white-space:nowrap; }
+      .download { touch-action:none;flex:0 0 auto;gap:7px;height:28px;padding:0 11px 0 4px;border-radius:14px; }
+      .dot { width:20px;height:20px;border-radius:10px;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:0 2px 6px rgba(37,99,235,.4); }
+      .label { white-space:nowrap;letter-spacing:-0.01em; }
       .close { flex:0 0 26px;width:26px;height:26px;border-radius:13px;color:var(--dim); }
-      .more { flex:0 0 22px;width:22px;height:26px;border-radius:13px;color:var(--dim); }
+      .more { flex:0 0 24px;width:24px;height:26px;border-radius:13px;color:var(--dim); }
+      .more:hover { color:var(--fg);background:rgba(255,255,255,.10); }
       :host([data-dc-compact]:not(:hover)) .bar:not(:focus-within) .more { display:none; }
       .close:hover { color:var(--x-fg);background:var(--x-bg); }
       [hidden] { display:none !important; }
@@ -2052,7 +2054,8 @@
     const el = document.createElement("div");
     el.setAttribute("data-dc-p", "item");
     el.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;"
-      + "border:1px solid " + T.border + ";border-radius:6px;background:" + T.card + ";cursor:pointer;padding:6px 8px;";
+      + "border:1px solid " + T.border + ";border-radius:7px;background:" + T.card + ";cursor:pointer;padding:7px 9px;"
+      + "transition:background-color .16s cubic-bezier(0.22,1,0.36,1),border-color .16s cubic-bezier(0.22,1,0.36,1);";
     if (o.tip) el.title = o.tip;
     const col = document.createElement("div");
     col.style.cssText = "display:flex;flex-direction:column;gap:1px;min-width:0;";
@@ -2073,9 +2076,9 @@
     const T = dcPanelTokens();
     const el = document.createElement("div");
     el.setAttribute("data-dc-p", "chip");
-    el.style.cssText = "display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;padding:4px 8px;"
-      + "border:1px solid " + T.border + ";border-radius:5px;background:" + T.card + ";cursor:pointer;"
-      + "font-size:10px;font-weight:500;";
+    el.style.cssText = "display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;padding:5px 9px;"
+      + "border:1px solid " + T.border + ";border-radius:6px;background:" + T.card + ";cursor:pointer;"
+      + "font-size:10px;font-weight:500;transition:border-color .16s ease,background-color .16s ease;";
     if (f.tip) el.title = f.tip;
     el.appendChild(dcText(f.label || "file", null, "white-space:nowrap;"));
     el.onclick = (ev) => {
@@ -2136,7 +2139,7 @@
     sendTitleRow.appendChild(dcText(s.sendLabel || dcT("panelSendLink", "Send video link to app"), "text", "font-size:11px;font-weight:600;"));
     const connBadge = document.createElement("span");
     connBadge.setAttribute("data-dc-conn-badge", "1");
-    connBadge.style.cssText = "font-size:10px;padding:2px 7px;border-radius:99px;background:#141416;border:1px solid " + (dcAppConnected ? "rgba(34,197,94,0.3)" : "#29292e") + ";color:" + (dcAppConnected ? "#4ade80" : "#a1a1aa") + ";font-weight:600;display:inline-flex;align-items:center;gap:4px;";
+    connBadge.style.cssText = "font-size:10px;padding:2px 8px;border-radius:99px;background:rgba(19,25,36,.85);border:1px solid " + (dcAppConnected ? "rgba(52,211,153,0.32)" : "rgba(148,163,184,0.22)") + ";color:" + (dcAppConnected ? "#34d399" : "#94a3b8") + ";font-weight:600;display:inline-flex;align-items:center;gap:5px;";
     connBadge.innerHTML = dcAppConnected
       ? '<span style="width:6px;height:6px;border-radius:50%;background:#22c55e;display:inline-block;"></span>App Connected'
       : '<span style="width:6px;height:6px;border-radius:50%;background:#71717a;display:inline-block;"></span>Browser Only';

@@ -13,15 +13,6 @@ try {
 } catch (e) { /* keep English */ }
 
 const $ = (id) => document.getElementById(id);
-// Set to `true` ONLY in the Chrome Web Store build (`scripts/build-cws.ps1`).
-const CWS_RESTRICTED = false;
-function isStoreRestrictedUrl(url) {
-  if (!CWS_RESTRICTED || !url) return false;
-  try {
-    const h = new URL(url).hostname.toLowerCase();
-    return /(?:^|\.)(?:youtube\.com|youtu\.be|googlevideo\.com|youtube-nocookie\.com)$/.test(h);
-  } catch (e) { return false; }
-}
 
 // Promise-style calls (`await api.*` below) work in both engines: Firefox
 // exposes the promise-returning `browser` namespace, Chrome only `chrome`
@@ -35,22 +26,7 @@ function applyTheme(appTheme) {
   if (mode !== "light" && mode !== "dark") {
     mode = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
-  const T = R ? R.panelTokens(mode) : null;
-  if (!T) return;
-  const css = document.documentElement.style;
-  css.setProperty("--bg", T.bg);
-  css.setProperty("--card", T.card);
-  css.setProperty("--hover", T.hover);
-  css.setProperty("--line", T.border);
-  css.setProperty("--text", T.text);
-  css.setProperty("--dim", T.dim);
-  css.setProperty("--muted", T.muted);
-  css.setProperty("--accent", T.accent);
-  css.setProperty("--accent-soft", T.accentLight);
-  css.setProperty("--thumb", T.thumbBg);
-  css.setProperty("--ok", mode === "light" ? "#15803d" : "#22c55e");
-  css.setProperty("--bad", mode === "light" ? "#b91c1c" : "#ef4444");
-  css.setProperty("--warn", mode === "light" ? "#b45309" : "#f59e0b");
+  document.documentElement.setAttribute("data-theme", mode);
   document.documentElement.style.colorScheme = mode;
 }
 chrome.storage.local.get({ appTheme: "system" }, (r) => applyTheme(r && r.appTheme));
@@ -214,10 +190,6 @@ $("send").onclick = () => {
   if (!url) return;
   if (!/^https?:\/\//i.test(url) || url.length > 4000) {
     status("Only http(s) links up to 4000 chars can be sent.", "bad");
-    return;
-  }
-  if (isStoreRestrictedUrl(url)) {
-    status("YouTube links are disabled in the Chrome Web Store edition per store policy.", "bad");
     return;
   }
   if (hostOk) send({ type: "download", url });
@@ -499,9 +471,7 @@ function facebookItem(e, pageUrl) {
 // Everything the page offers, as cards: [{kind: "videos"|"streams"|"other", ...}].
 function collectItems(peek, pageUrl) {
   const items = [];
-  if (!CWS_RESTRICTED) {
-    for (const v of (peek.videos || [])) items.push(youtubeItem(v, pageUrl));
-  }
+  for (const v of (peek.videos || [])) items.push(youtubeItem(v, pageUrl));
   for (const e of (peek.fb || [])) {
     const it = facebookItem(e, pageUrl);
     if (it.options.length) items.push(it);

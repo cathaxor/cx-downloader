@@ -7,6 +7,7 @@ mod aes128;
 mod archive;
 mod app;
 mod basket;
+mod browser_ext;
 mod cli;
 mod complete;
 mod confirm;

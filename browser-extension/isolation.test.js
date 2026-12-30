@@ -156,20 +156,3 @@ test("page-hook skips extension fetches, SSE streams, and keeps window.__dcPageH
   await new Promise((r) => setImmediate(r));
   assert.equal(cloned, 0, "must never clone extension, SSE stream, or opaque responses");
 });
-
-test("CWS_RESTRICTED mode strictly blocks YouTube hosts when enabled for Chrome Web Store", () => {
-  const restrictedBg = bgSource.replace("const CWS_RESTRICTED = false;", "const CWS_RESTRICTED = true;");
-  const fnSlice = restrictedBg.slice(
-    restrictedBg.indexOf("const CWS_RESTRICTED = true;"),
-    restrictedBg.indexOf("// Never observe, sniff")
-  );
-  const ctx = { URL };
-  vm.createContext(ctx);
-  vm.runInContext(fnSlice + "\nthis.check = isStoreRestrictedHost;", ctx);
-  assert.equal(ctx.check("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), true);
-  assert.equal(ctx.check("https://youtu.be/dQw4w9WgXcQ"), true);
-  assert.equal(ctx.check("https://rr1---sn.googlevideo.com/videoplayback"), true);
-  assert.equal(ctx.check("https://example.com/archive.zip"), false);
-  assert.equal(ctx.check("https://vimeo.com/123456"), false);
-});
-

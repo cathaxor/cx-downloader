@@ -77,7 +77,7 @@ describe("panelTokens", () => {
     assert.equal(light.mode, "light");
     assert.equal(dark.mode, "dark");
     assert.equal(light.bg, "#ffffff");
-    assert.equal(dark.bg, "#000000");
+    assert.equal(dark.bg, "#0d1117");
     assert.notEqual(dark.accent, light.accent);
     assert.ok(dark.toggle !== light.toggle);
     // unknown mode falls back to dark (the mockup's palette)
@@ -171,11 +171,11 @@ describe("panel paint", () => {
       const above = fakeEl("arrow");
       above.attrs["data-dc-arrow"] = "bottom";
       DCRank.paintDcPanel(fakePanel([sel, above]));
-      assert.equal(sel.style.borderColor, "#ffffff");
-      assert.equal(sel.style.background, "rgba(255,255,255,.14)");
+      assert.equal(sel.style.borderColor, "#2f81f7");
+      assert.equal(sel.style.background, "rgba(47,129,247,.16)");
       // Arrow below the panel: the two bottom borders draw the point.
-      assert.equal(above.style.borderRightColor, "#292929");
-      assert.equal(above.style.borderBottomColor, "#292929");
+      assert.equal(above.style.borderRightColor, "#1f293a");
+      assert.equal(above.style.borderBottomColor, "#1f293a");
       assert.equal(above.style.borderLeftColor, "transparent");
     });
   });

@@ -1,4 +1,19 @@
-# CX Downloader 1.2.1 — Zero-Conflict Browser Extension (VPN & Multi-Extension Safe)
+# CX Downloader 1.2.2 — Silky Extension UI & Primary Browser Auto-Setup
+
+## What's new in 1.2.2
+
+**Silky-Smooth Browser Extension UI (Popup, Welcome & In-Page Video Bar)**
+- **True Fluent Slate Dark & Light Theme**: Fixed `rank.js` dark tokens overriding `popup.html` with pure `#000000` and breaking Light mode contrast; unified Popup, Welcome page, In-Page floating video bar, and Quality Picker panel to crisp Fluent Slate (`#0d1117` / `#131924`) + Electric Blue (`#2563eb` / `#38bdf8`).
+- **Fluid Micro-Interactions**: Added GPU-composited `cubic-bezier(0.22, 1, 0.36, 1)` transitions, smooth view fade-in, dropdown pop-in, spring toggle switches, glassmorphic `backdrop-filter: blur(14px)` floating video bar, Electric Blue primary download buttons, and gradient progress bars.
+
+**IDM-Style Primary Browser Detection & Auto-Setup (`src/browser_ext.rs`)**
+- **Primary Browser Auto-Detection**: Automatically detects the user's default Windows browser (`Chrome`, `Edge`, `Brave`, `Opera`, `Vivaldi`, `Firefox`) from `UrlAssociations\https\UserChoice`.
+- **Official External Extension Registry Support**: Supports compile-time Chrome Web Store (`CX_CHROME_STORE_ID`) and Microsoft Edge Add-ons (`CX_EDGE_STORE_ID`) IDs to register official `update_url` registry entries automatically (the exact mechanism IDM uses), with clean removal on uninstall.
+- **1-Click Primary Browser Extension Setup**: Added checked-by-default primary browser extension setup on the Setup Wizard Finish screen and a prominent **Primary Browser Quick Install** card in `Settings → Browser Integration` — registers the native host, opens the primary browser straight to its store/extensions page, copies the extension folder path to the clipboard, and highlights the folder in Explorer for instant drag-and-drop or `Load unpacked → Ctrl+V`.
+
+---
+
+## Included from 1.2.1 — Zero-Conflict Browser Extension (VPN & Multi-Extension Safe)
 
 ## What's new in 1.2.1
 

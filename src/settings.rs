@@ -538,6 +538,7 @@ struct SettingsApp {
     open_window: bool,
     /// Browser Integration cards (Chromium family, Firefox) expanded.
     browser_open: [bool; 2],
+    open_primary_browser: bool,
     /// Native host registered per browser, asked when the pane first opens
     /// (and again after a repair).
     host_status: Option<Vec<(&'static str, bool)>>,
@@ -696,6 +697,7 @@ pub fn run() -> eframe::Result<()> {
         open_theme: true,
         open_window: true,
         browser_open: [true, false],
+        open_primary_browser: true,
         host_status: None,
         open_updates: true,
         open_version: true,
@@ -3801,6 +3803,57 @@ impl SettingsApp {
                     .collect(),
             );
         }
+
+        let primary = crate::browser_ext::detect_primary_browser();
+        let ext_active = crate::native_host::is_extension_active();
+        let mut launch_primary = false;
+        card(
+            ui,
+            &format!("Primary Browser — {}", primary.label()),
+            Some(if ext_active { "Connected" } else { "Auto-detected" }),
+            &mut self.open_primary_browser,
+            |ui| {
+                let desc = if crate::browser_ext::store_url_for(primary).is_some() {
+                    format!(
+                        "Detected {} as your default browser. Click below to open the official store install page and register automatic updates.",
+                        primary.label()
+                    )
+                } else {
+                    format!(
+                        "Detected {} as your default browser. Click below to register the app host, open {} directly, copy the extension folder path, and reveal the folder so you can drag it in (or Load unpacked → Ctrl+V).",
+                        primary.label(),
+                        primary.extensions_page_url()
+                    )
+                };
+                wrapped(ui, &desc, reg(10.0), t.text2);
+                ui.add_space(8.0);
+                if btn_icon(
+                    ui,
+                    "\u{e89e}",
+                    &format!("Install Extension in {}", primary.label()),
+                    true,
+                )
+                .clicked()
+                {
+                    launch_primary = true;
+                }
+            },
+        );
+        if launch_primary {
+            let _ = crate::app::install_native_host(primary.key());
+            self.host_status = None;
+            match crate::platform::extension_directory(primary.is_firefox()) {
+                Ok(dir) => {
+                    match crate::browser_ext::launch_primary_browser_extension_install(primary, &dir) {
+                        Ok(msg) => self.browser_msg = msg,
+                        Err(e) => self.browser_msg = e,
+                    }
+                }
+                Err(e) => self.browser_msg = e,
+            }
+        }
+        ui.add_space(10.0);
+
         self.browser_card(ui, 0);
         ui.add_space(10.0);
         self.browser_card(ui, 1);
