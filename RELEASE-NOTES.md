@@ -1,4 +1,23 @@
-# CX Downloader 1.4.0 — Direct File-Hoster Resolvers, Playlist Picker, FFmpeg Trim/GIF, Live Speed Graphs & Defender Auto-Scan
+# CX Downloader 1.4.1 — CRX3 Drag-and-Drop Extension, Live Health Banner & Permanent Firefox XPI Signing
+
+## What's new in 1.4.1
+
+**Single-File CRX3 Drag-and-Drop Extension (`scripts/pack_crx.py`, `src/browser_ext.rs`)**
+- Automatically builds and cryptographically verifies a Chromium **CRX3** (`CXDownloader-Extension.crx`) package alongside the unpacked extension folder inside Windows Setup, Portable ZIP, and GitHub Releases.
+- Added a pure-Rust CRX3 protobuf header parser (`parse_crx3_extension_id`) so CX Downloader automatically registers BOTH the pinned unpacked ID and the `.crx` file's cryptographic ID in Chrome/Edge/Brave/Opera/Vivaldi native messaging manifests.
+- Clicking **Install Extension (.crx)** opens the primary browser's Extensions page and highlights `CXDownloader-Extension.crx` in File Explorer for instant drag-and-drop (while also copying the unpacked folder path to clipboard as a fallback).
+
+**Live Auto-Detect Connection & Health Banner (`src/settings.rs`, `src/installer.rs`, `src/native_host.rs`, `browser-extension/bridge.js`)**
+- The browser extension's `hello` handshake now reports live `extVersion`, `browser`, `vpnSafe` (no `proxy` permission), and `incognitoAllowed` status directly into `ext_heartbeat.json` without delay.
+- Both **Settings → Browser Integration** and the **Windows Setup Wizard** Finished screen auto-poll every second and flip instantaneously to **`✓ Extension Connected`** the moment your browser loads the extension — showing VPN conflict safety and Private/Incognito access status.
+
+**Firefox Permanent Signed `.xpi` Pipeline (`scripts/sign_firefox.py`, `browser-extension/manifest-firefox.json`)**
+- Migrated Gecko add-on ID from `@example` to `cx-downloader@cathaxor.github.io` (while keeping legacy IDs in `allowed_extensions` for seamless upgrades).
+- Added automated Mozilla AMO unlisted signing (`web-ext sign --channel=unlisted` via `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` in local or GitHub Actions builds) and automatic `META-INF/mozilla.rsa` detection so signed `.xpi` builds open directly in Firefox for permanent 1-click installation across restarts.
+
+---
+
+## Included from 1.4.0 — Direct File-Hoster Resolvers, Playlist Picker, FFmpeg Trim/GIF, Live Speed Graphs & Defender Auto-Scan
 
 ## What's new in 1.4.0
 

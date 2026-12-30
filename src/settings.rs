@@ -558,7 +558,7 @@ struct SettingsApp {
     open_primary_browser: bool,
     cached_local_ip: String,
     cached_primary_browser: crate::browser_ext::PrimaryBrowser,
-    cached_ext_active: bool,
+    cached_ext_health: crate::native_host::ExtensionHealth,
     last_sys_poll: std::time::Instant,
     /// Native host registered per browser, asked when the pane first opens
     /// (and again after a repair).
@@ -723,7 +723,7 @@ pub fn run() -> eframe::Result<()> {
         open_primary_browser: true,
         cached_local_ip: crate::remote::get_local_ip(),
         cached_primary_browser: crate::browser_ext::detect_primary_browser(),
-        cached_ext_active: crate::native_host::is_extension_active(),
+        cached_ext_health: crate::native_host::extension_health(),
         last_sys_poll: std::time::Instant::now(),
         host_status: None,
         open_updates: true,
@@ -3888,38 +3888,159 @@ impl SettingsApp {
             );
         }
 
-        if self.last_sys_poll.elapsed() >= std::time::Duration::from_secs(2) {
+        if self.last_sys_poll.elapsed() >= std::time::Duration::from_secs(1) {
             self.cached_primary_browser = crate::browser_ext::detect_primary_browser();
-            self.cached_ext_active = crate::native_host::is_extension_active();
+            self.cached_ext_health = crate::native_host::extension_health();
             self.cached_local_ip = crate::remote::get_local_ip();
             self.last_sys_poll = std::time::Instant::now();
         }
+        // Auto-refresh live while viewing Browser Integration so the banner flips
+        // to Connected immediately when the user drops the .crx / .xpi into their browser.
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+
         let primary = self.cached_primary_browser;
-        let ext_active = self.cached_ext_active;
+        let health = self.cached_ext_health.clone();
+        let ext_active = health.connected;
+
+        // ---- Live Auto-Detect Connection & Health Banner ----
+        let (banner_bg, banner_bd, accent_col) = if ext_active {
+            (
+                Color32::from_rgba_unmultiplied(34, 197, 94, 24),
+                Color32::from_rgba_unmultiplied(34, 197, 94, 110),
+                Color32::from_rgb(34, 197, 94),
+            )
+        } else {
+            (
+                Color32::from_rgba_unmultiplied(59, 130, 246, 20),
+                Color32::from_rgba_unmultiplied(59, 130, 246, 95),
+                Color32::from_rgb(96, 165, 250),
+            )
+        };
+        egui::Frame::new()
+            .fill(banner_bg)
+            .stroke(Stroke::new(1.0_f32, banner_bd))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let glyph = if ext_active { "\u{e86c}" } else { "\u{e863}" };
+                    ui.label(egui::RichText::new(glyph).font(crate::fonts::icon(16.0)).color(accent_col));
+                    let title = if ext_active {
+                        let ver = if health.ext_version.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" v{}", health.ext_version)
+                        };
+                        let br = if health.browser.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {}", health.browser)
+                        };
+                        format!("Extension Connected{ver}{br}")
+                    } else {
+                        "Waiting for browser extension connection…".to_string()
+                    };
+                    ui.label(egui::RichText::new(title).font(semi(11.5)).color(t.text));
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 4.0);
+                    let vpn_txt = if health.vpn_safe {
+                        "✓ VPN / Conflict Safe (no proxy permission)"
+                    } else {
+                        "⚠ Proxy permission detected"
+                    };
+                    let vpn_col = if health.vpn_safe { Color32::from_rgb(34, 197, 94) } else { Color32::from_rgb(245, 158, 11) };
+                    ui.label(egui::RichText::new(vpn_txt).font(reg(9.5)).color(vpn_col));
+
+                    if ext_active {
+                        let (inc_txt, inc_col) = match health.incognito_allowed {
+                            Some(true) => ("✓ Private / Incognito enabled", Color32::from_rgb(34, 197, 94)),
+                            Some(false) => ("⚠ Private / Incognito off (enable in Extension Details)", Color32::from_rgb(245, 158, 11)),
+                            None => ("• Private / Incognito: check Extension Details", t.muted),
+                        };
+                        ui.label(egui::RichText::new(inc_txt).font(reg(9.5)).color(inc_col));
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Install below — this banner automatically turns green the moment your browser loads the extension.")
+                                .font(reg(9.5))
+                                .color(t.text2),
+                        );
+                    }
+                });
+            });
+        ui.add_space(10.0);
+
+        let ext_dir_opt = crate::platform::extension_directory(primary.is_firefox()).ok();
+        let base_dir = ext_dir_opt.as_deref().and_then(|d| d.parent());
+        let has_crx = !primary.is_firefox()
+            && base_dir.and_then(crate::browser_ext::discover_crx_file).is_some();
+        let xpi_opt = primary
+            .is_firefox()
+            .then(|| base_dir.and_then(crate::browser_ext::discover_xpi_file))
+            .flatten();
+        let xpi_signed = xpi_opt
+            .as_deref()
+            .is_some_and(crate::browser_ext::is_signed_firefox_xpi);
+
         let mut launch_primary = false;
+        let mut open_unpacked_folder = false;
         card(
             ui,
             &format!("Primary Browser — {}", primary.label()),
-            Some(if ext_active { "Connected" } else { "Auto-detected" }),
+            Some(if ext_active {
+                "Connected"
+            } else if primary.is_firefox() && xpi_signed {
+                "Permanent Signed XPI"
+            } else if has_crx {
+                ".crx Ready"
+            } else {
+                "Auto-detected"
+            }),
             &mut self.open_primary_browser,
             |ui| {
-                let desc = format!(
-                    "Detected {} as your default browser. Click below to register the local app host, open {} directly, copy the local extension folder path, and reveal it in Explorer so you can drag it in (or Load unpacked → Ctrl+V).",
-                    primary.label(),
-                    primary.extensions_page_url()
-                );
+                let desc = if primary.is_firefox() && xpi_signed {
+                    format!(
+                        "Detected {} with a Mozilla-signed permanent .xpi add-on ready. Click below to open it directly in Firefox for permanent 1-click installation (survives restarts).",
+                        primary.label()
+                    )
+                } else if primary.is_firefox() {
+                    format!(
+                        "Detected {} as your default browser. Click below to open {} and reveal CXDownloader-Firefox.xpi. (Configure Mozilla AMO API keys in GitHub Secrets for permanent signed .xpi builds.)",
+                        primary.label(),
+                        primary.extensions_page_url()
+                    )
+                } else if has_crx {
+                    format!(
+                        "Detected {} as your default browser. Click below to register the local host, open {}, and highlight CXDownloader-Extension.crx in Explorer — turn on Developer mode and drag the .crx file straight onto the page (or Load unpacked → Ctrl+V).",
+                        primary.label(),
+                        primary.extensions_page_url()
+                    )
+                } else {
+                    format!(
+                        "Detected {} as your default browser. Click below to register the local app host, open {} directly, copy the local extension folder path, and reveal it in Explorer so you can drag it in (or Load unpacked → Ctrl+V).",
+                        primary.label(),
+                        primary.extensions_page_url()
+                    )
+                };
                 wrapped(ui, &desc, reg(10.0), t.text2);
                 ui.add_space(8.0);
-                if btn_icon(
-                    ui,
-                    "\u{e89e}",
-                    &format!("Install Extension in {}", primary.label()),
-                    true,
-                )
-                .clicked()
-                {
-                    launch_primary = true;
-                }
+                ui.horizontal(|ui| {
+                    let btn_label = if primary.is_firefox() && xpi_signed {
+                        format!("Install Permanent Add-on in {}", primary.label())
+                    } else if has_crx {
+                        format!("Install Extension (.crx) in {}", primary.label())
+                    } else {
+                        format!("Install Extension in {}", primary.label())
+                    };
+                    if btn_icon(ui, "\u{e89e}", &btn_label, true).clicked() {
+                        launch_primary = true;
+                    }
+                    if btn_icon(ui, "\u{e2c8}", "Open Unpacked Folder", false).clicked() {
+                        open_unpacked_folder = true;
+                    }
+                });
             },
         );
         if launch_primary {
@@ -3931,6 +4052,15 @@ impl SettingsApp {
                         Ok(msg) => self.browser_msg = msg,
                         Err(e) => self.browser_msg = e,
                     }
+                }
+                Err(e) => self.browser_msg = e,
+            }
+        }
+        if open_unpacked_folder {
+            match crate::platform::extension_directory(primary.is_firefox()) {
+                Ok(dir) => {
+                    crate::platform::open(&dir, false);
+                    self.browser_msg = format!("Opened unpacked extension folder: {}", dir.display());
                 }
                 Err(e) => self.browser_msg = e,
             }
@@ -4007,7 +4137,7 @@ impl SettingsApp {
             .iter()
             .filter(|(k, _)| status.iter().any(|(b, ok)| b == k && *ok))
             .count();
-        let ext_active = self.cached_ext_active;
+        let ext_active = self.cached_ext_health.connected;
         let open = self.browser_open[idx];
         let (glyph, brand, name) = if firefox {
             ("\u{e80b}", Color32::from_rgb(0xff, 0x8a, 0x3d), "Firefox")
@@ -4278,7 +4408,7 @@ impl SettingsApp {
             .clamp(1024, 65535);
         if self.last_sys_poll.elapsed() >= std::time::Duration::from_secs(2) {
             self.cached_local_ip = crate::remote::get_local_ip();
-            self.cached_ext_active = crate::native_host::is_extension_active();
+            self.cached_ext_health = crate::native_host::extension_health();
             self.last_sys_poll = std::time::Instant::now();
         }
         let dash_host = if self.s.remote.lan_access {

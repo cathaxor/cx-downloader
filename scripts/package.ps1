@@ -25,6 +25,8 @@ $installerExe = Join-Path $repo "target\release\cx-installer.exe"
 Write-Host "Compiling release binary (cx-downloader)..." -ForegroundColor Yellow
 Remove-Item Env:CX_EMBED_EXE -ErrorAction SilentlyContinue
 Remove-Item Env:CX_EMBED_EXT -ErrorAction SilentlyContinue
+Remove-Item Env:CX_EMBED_CRX -ErrorAction SilentlyContinue
+Remove-Item Env:CX_EMBED_XPI -ErrorAction SilentlyContinue
 Remove-Item Env:CX_EMBED_YTDLP -ErrorAction SilentlyContinue
 cargo build --release --manifest-path (Join-Path $repo "Cargo.toml") --bin cx-downloader
 if ($LASTEXITCODE -ne 0) { throw "cx-downloader build failed" }
@@ -60,6 +62,17 @@ $chromeZip = Join-Path $dist "CXDownloader-Extension-Chrome-Edge-$version.zip"
 Compress-Archive -Path (Join-Path $stageChrome "*") -DestinationPath $chromeZip -CompressionLevel Optimal
 Write-Host "Created: $chromeZip" -ForegroundColor Yellow
 
+# Pack drag-and-drop CRX3 (.crx) for Chrome, Edge, Brave, Opera, Vivaldi
+$chromeCrx = Join-Path $dist "CXDownloader-Extension-Chrome-Edge-$version.crx"
+$localKeyPath = Join-Path $env:APPDATA "cx_downloader\crx-signing.pem"
+Write-Host "Packing Chromium CRX3 drag-and-drop package..." -ForegroundColor Green
+if (Test-Path $localKeyPath) {
+    & python (Join-Path $repo "scripts\pack_crx.py") $stageChrome $chromeCrx --key $localKeyPath
+} else {
+    & python (Join-Path $repo "scripts\pack_crx.py") $stageChrome $chromeCrx
+}
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $chromeCrx)) { throw "CRX3 packing failed" }
+
 # 5. Stage Firefox Extension (unpacked folder)
 Write-Host "Staging Firefox Unpacked Extension..." -ForegroundColor Green
 $stageFirefox = Join-Path $dist "browser-extension-firefox"
@@ -76,6 +89,10 @@ Copy-Item (Join-Path $repo "browser-extension\icons") -Destination $stageFirefox
 Copy-Item (Join-Path $repo "browser-extension\_locales") -Destination $stageFirefox -Recurse -Force
 Copy-Item (Join-Path $repo "browser-extension\manifest-firefox.json") -Destination (Join-Path $stageFirefox "manifest.json") -Force
 
+# Optional: Sign Firefox XPI via Mozilla AMO unlisted channel when AMO_JWT_ISSUER & AMO_JWT_SECRET are set
+& python (Join-Path $repo "scripts\sign_firefox.py") $stageFirefox $xpiPath
+if ($LASTEXITCODE -ne 0) { throw "Firefox AMO signing failed" }
+
 # 6. Fetch official latest yt-dlp.exe to bundle directly inside Setup.exe & Portable ZIP
 Write-Host "Fetching official latest yt-dlp.exe for offline-ready bundling..." -ForegroundColor Green
 $stagedHelpers = Join-Path $dist "staged-helpers"
@@ -88,14 +105,18 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ytdlpExe) -or (Get-Item $ytdlpExe).
 $ytdlpVer = (& $ytdlpExe --version 2>&1 | Select-Object -First 1).ToString().Trim()
 Write-Host "Bundling yt-dlp.exe v$ytdlpVer ($((Get-Item $ytdlpExe).Length) bytes)" -ForegroundColor Yellow
 
-# 7. Compile standalone GUI Setup installer (embedded cx-downloader.exe + extension + yt-dlp.exe)
-Write-Host "Compiling standalone GUI Setup (cx-installer with embedded app, extension & yt-dlp)..." -ForegroundColor Yellow
+# 7. Compile standalone GUI Setup installer (embedded cx-downloader.exe + extension + .crx + .xpi + yt-dlp.exe)
+Write-Host "Compiling standalone GUI Setup (cx-installer with embedded app, extension, .crx, .xpi & yt-dlp)..." -ForegroundColor Yellow
 $env:CX_EMBED_EXE = $exe
 $env:CX_EMBED_EXT = $chromeZip
+$env:CX_EMBED_CRX = $chromeCrx
+$env:CX_EMBED_XPI = $xpiPath
 $env:CX_EMBED_YTDLP = $ytdlpExe
 cargo build --release --manifest-path (Join-Path $repo "Cargo.toml") --bin cx-installer
 Remove-Item Env:CX_EMBED_EXE -ErrorAction SilentlyContinue
 Remove-Item Env:CX_EMBED_EXT -ErrorAction SilentlyContinue
+Remove-Item Env:CX_EMBED_CRX -ErrorAction SilentlyContinue
+Remove-Item Env:CX_EMBED_XPI -ErrorAction SilentlyContinue
 Remove-Item Env:CX_EMBED_YTDLP -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw "cx-installer build failed" }
 
@@ -122,7 +143,8 @@ Copy-Item (Join-Path $repo "NOTICE.md") -Destination $stageDesktop -Force
 
 Copy-Item $stageChrome -Destination (Join-Path $stageDesktop "browser-extension") -Recurse -Force
 Copy-Item $stageFirefox -Destination (Join-Path $stageDesktop "browser-extension-firefox") -Recurse -Force
-Copy-Item $xpiPath -Destination $stageDesktop -Force
+Copy-Item $chromeCrx -Destination (Join-Path $stageDesktop "CXDownloader-Extension.crx") -Force
+Copy-Item $xpiPath -Destination (Join-Path $stageDesktop "CXDownloader-Firefox.xpi") -Force
 
 $instructions = @"
 CX Downloader v$version - Quick Start Guide

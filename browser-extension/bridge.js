@@ -63,7 +63,39 @@ var DCBridge = (() => {
       }
       later();
     });
-    call({ type: "hello" }, 8000).then((r) => {
+    (async () => {
+      let extVersion = "";
+      let extId = "";
+      let vpnSafe = true;
+      let incognitoAllowed = null;
+      try {
+        const mf = api.runtime && api.runtime.getManifest ? api.runtime.getManifest() : null;
+        if (mf) {
+          extVersion = String(mf.version || "");
+          const perms = [...(mf.permissions || []), ...(mf.optional_permissions || [])];
+          vpnSafe = !perms.includes("proxy");
+        }
+        extId = String((api.runtime && api.runtime.id) || "");
+      } catch (e) {}
+      try {
+        if (api.extension && typeof api.extension.isAllowedIncognitoAccess === "function") {
+          incognitoAllowed = await new Promise((res) => {
+            try {
+              const p = api.extension.isAllowedIncognitoAccess((v) => res(!!v));
+              if (p && typeof p.then === "function") p.then((v) => res(!!v), () => res(null));
+            } catch (e) { res(null); }
+          });
+        }
+      } catch (e) { incognitoAllowed = null; }
+      return call({
+        type: "hello",
+        extVersion,
+        extId,
+        browserName: isFirefox ? "Firefox" : "Chromium",
+        vpnSafe,
+        incognitoAllowed,
+      }, 8000);
+    })().then((r) => {
       live = !!r && r.type === "pong" && (r.version || 0) >= 2;
       if (live) { backoff = 1000; emit("state", { live: true, theme: r.theme }); }
     }).catch(() => { /* old host or none: sendNativeMessage keeps working */ });

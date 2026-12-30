@@ -19,6 +19,8 @@ fn main() {
     println!("cargo:rerun-if-changed=VERSION");
     println!("cargo:rerun-if-env-changed=CX_EMBED_EXE");
     println!("cargo:rerun-if-env-changed=CX_EMBED_EXT");
+    println!("cargo:rerun-if-env-changed=CX_EMBED_CRX");
+    println!("cargo:rerun-if-env-changed=CX_EMBED_XPI");
     println!("cargo:rerun-if-env-changed=CX_EMBED_YTDLP");
 
     if let Err(e) = stage_installer_payload() {
@@ -105,6 +107,25 @@ fn stage_installer_payload() -> Result<(), String> {
         _ => {
             if !dest_ytdlp.is_file() || dest_ytdlp.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
                 std::fs::write(&dest_ytdlp, b"").map_err(|e| format!("write empty ytdlp payload: {e}"))?;
+            }
+        }
+    }
+
+    for (env_key, bin_name) in [("CX_EMBED_CRX", "embedded_crx.bin"), ("CX_EMBED_XPI", "embedded_xpi.bin")] {
+        let dest_bin = scratch_dir()?.join(bin_name);
+        match std::env::var(env_key) {
+            Ok(src) if !src.trim().is_empty() => {
+                let src_path = PathBuf::from(src.trim());
+                if !src_path.is_file() {
+                    return Err(format!("{env_key} does not exist: {}", src_path.display()));
+                }
+                println!("cargo:rerun-if-changed={}", src_path.display());
+                std::fs::copy(&src_path, &dest_bin).map_err(|e| format!("copy {bin_name}: {e}"))?;
+            }
+            _ => {
+                if !dest_bin.is_file() || dest_bin.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
+                    std::fs::write(&dest_bin, b"").map_err(|e| format!("write empty {bin_name}: {e}"))?;
+                }
             }
         }
     }

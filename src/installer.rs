@@ -92,6 +92,11 @@ struct InstallerApp {
     primary_browser: browser_ext::PrimaryBrowser,
     install_primary_browser_ext: bool,
     launch_after_install: bool,
+    ext_connected_live: bool,
+    ext_ver_live: String,
+    ext_incognito_live: Option<bool>,
+    ext_launch_note: String,
+    last_ext_check: std::time::Instant,
     progress: f32,
     status_text: String,
     install_progress: Arc<std::sync::Mutex<(f32, String)>>,
@@ -125,6 +130,13 @@ impl Default for InstallerApp {
             primary_browser: browser_ext::detect_primary_browser(),
             install_primary_browser_ext: true,
             launch_after_install: true,
+            ext_connected_live: false,
+            ext_ver_live: String::new(),
+            ext_incognito_live: None,
+            ext_launch_note: String::new(),
+            last_ext_check: std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(10))
+                .unwrap_or_else(std::time::Instant::now),
             progress: 0.0,
             status_text: "Ready to install".to_string(),
             install_progress: Arc::new(std::sync::Mutex::new((0.0, "Ready to install".to_string()))),
@@ -413,34 +425,134 @@ impl InstallerApp {
     }
 
     fn render_finished(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Live-poll extension connection every 1s so the banner turns green
+        // the instant the user drops the .crx or opens the signed .xpi.
+        if self.last_ext_check.elapsed() >= std::time::Duration::from_secs(1) {
+            self.last_ext_check = std::time::Instant::now();
+            let (conn, ver, inc) = read_live_ext_heartbeat();
+            self.ext_connected_live = conn;
+            self.ext_ver_live = ver;
+            self.ext_incognito_live = inc;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+
         ui.vertical_centered(|ui| {
-            ui.add_space(16.0);
-            ui.label(mi(MI_CHECK_CIRCLE, 50.0, egui::Color32::from_rgb(34, 197, 94)));
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("Installation Complete!").size(20.0).strong());
-            ui.add_space(8.0);
+            ui.add_space(6.0);
+            ui.label(mi(MI_CHECK_CIRCLE, 42.0, egui::Color32::from_rgb(34, 197, 94)));
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Installation Complete!").size(19.0).strong());
+            ui.add_space(4.0);
             ui.label(
-                egui::RichText::new(format!("CX Downloader has been successfully installed in:\n{}", self.dest_dir))
-                    .size(12.5)
-                    .color(egui::Color32::from_rgb(180, 180, 180)),
+                egui::RichText::new(format!("Installed in: {}", self.dest_dir))
+                    .size(11.5)
+                    .color(egui::Color32::from_rgb(175, 185, 200)),
             );
-            ui.add_space(14.0);
+            ui.add_space(10.0);
+
+            if self.register_browsers {
+                let (bg, bd, col) = if self.ext_connected_live {
+                    (
+                        egui::Color32::from_rgba_unmultiplied(34, 197, 94, 24),
+                        egui::Color32::from_rgba_unmultiplied(34, 197, 94, 120),
+                        egui::Color32::from_rgb(34, 197, 94),
+                    )
+                } else {
+                    (
+                        egui::Color32::from_rgba_unmultiplied(59, 130, 246, 20),
+                        egui::Color32::from_rgba_unmultiplied(59, 130, 246, 95),
+                        egui::Color32::from_rgb(96, 165, 250),
+                    )
+                };
+                egui::Frame::NONE
+                    .fill(bg)
+                    .stroke(egui::Stroke::new(1.0_f32, bd))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(472.0);
+                        ui.horizontal(|ui| {
+                            let status = if self.ext_connected_live {
+                                let v = if self.ext_ver_live.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" (v{})", self.ext_ver_live)
+                                };
+                                format!("✓ Extension Connected{v} · VPN Conflict-Safe")
+                            } else {
+                                format!(
+                                    "Browser Extension — {} (Waiting for connection…)",
+                                    self.primary_browser.label()
+                                )
+                            };
+                            ui.label(egui::RichText::new(status).size(11.5).strong().color(col));
+                        });
+                        if self.ext_connected_live {
+                            let inc = match self.ext_incognito_live {
+                                Some(true) => "Private / Incognito access: Enabled ✓",
+                                Some(false) => "Tip: Enable 'Allow in Incognito' in Extension Details for private windows.",
+                                None => "Ready to capture downloads and HD videos automatically.",
+                            };
+                            ui.label(egui::RichText::new(inc).size(10.5).color(egui::Color32::from_rgb(190, 200, 215)));
+                        } else {
+                            let dest_root = PathBuf::from(&self.dest_dir);
+                            let has_crx = !self.primary_browser.is_firefox()
+                                && browser_ext::discover_crx_file(&dest_root).is_some();
+                            let xpi_signed = self.primary_browser.is_firefox()
+                                && browser_ext::discover_xpi_file(&dest_root)
+                                    .is_some_and(|p| browser_ext::is_signed_firefox_xpi(&p));
+                            let btn_lbl = if xpi_signed {
+                                format!("Install Permanent Add-on in {}", self.primary_browser.label())
+                            } else if has_crx {
+                                format!("Open {} & Select .crx to Drag-Drop", self.primary_browser.label())
+                            } else {
+                                format!("Open {} Extensions Now", self.primary_browser.label())
+                            };
+                            ui.add_space(4.0);
+                            if secondary_btn(ui, &btn_lbl, 260.0).clicked() {
+                                let ext_folder = if self.primary_browser.is_firefox() {
+                                    dest_root.join("browser-extension-firefox")
+                                } else {
+                                    dest_root.join("browser-extension")
+                                };
+                                match browser_ext::launch_primary_browser_extension_install(
+                                    self.primary_browser,
+                                    &ext_folder,
+                                ) {
+                                    Ok(m) => {
+                                        self.ext_launch_note = m;
+                                        self.install_primary_browser_ext = false;
+                                    }
+                                    Err(e) => self.ext_launch_note = e,
+                                }
+                            }
+                            if !self.ext_launch_note.is_empty() {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    egui::RichText::new(&self.ext_launch_note)
+                                        .size(10.0)
+                                        .color(egui::Color32::from_rgb(185, 195, 210)),
+                                );
+                            }
+                        }
+                    });
+                ui.add_space(8.0);
+            }
 
             ui.checkbox(&mut self.launch_after_install, "Launch CX Downloader now");
-            if self.register_browsers {
-                ui.add_space(4.0);
+            if self.register_browsers && !self.ext_connected_live {
+                ui.add_space(2.0);
                 let ext_label = format!(
-                    "Set up browser extension in {} (detected primary browser)",
+                    "Open extension setup in {} on Finish",
                     self.primary_browser.label()
                 );
                 ui.checkbox(&mut self.install_primary_browser_ext, ext_label);
             }
         });
 
-        ui.add_space(22.0);
+        ui.add_space(12.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if primary_btn(ui, "Finish", 112.0).clicked() {
-                if self.register_browsers && self.install_primary_browser_ext {
+                if self.register_browsers && self.install_primary_browser_ext && !self.ext_connected_live {
                     let ext_folder = if self.primary_browser.is_firefox() {
                         PathBuf::from(&self.dest_dir).join("browser-extension-firefox")
                     } else {
@@ -648,7 +760,33 @@ impl InstallerApp {
 
 const EMBEDDED_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_app.bin"));
 const EMBEDDED_EXT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_ext.bin"));
+const EMBEDDED_CRX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_crx.bin"));
+const EMBEDDED_XPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_xpi.bin"));
 const EMBEDDED_YTDLP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_ytdlp.bin"));
+
+/// Read live extension connection status from `%APPDATA%\cx_downloader\ext_heartbeat.json`.
+fn read_live_ext_heartbeat() -> (bool, String, Option<bool>) {
+    let Some(path) = dirs::config_dir().map(|d| d.join("cx_downloader").join("ext_heartbeat.json")) else {
+        return (false, String::new(), None);
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return (false, String::new(), None);
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (false, String::new(), None);
+    };
+    let Some(last) = v.get("last_seen_secs").and_then(|n| n.as_u64()) else {
+        return (false, String::new(), None);
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let connected = now >= last && (now - last) < 180;
+    let ver = v.get("ext_version").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let inc = v.get("incognito_allowed").and_then(|b| b.as_bool());
+    (connected, ver, inc)
+}
 const FIREFOX_MANIFEST_JSON: &str = include_str!("../browser-extension/manifest-firefox.json");
 
 fn set_install_progress(state: &Arc<std::sync::Mutex<(f32, String)>>, prog: f32, msg: impl Into<String>) {
@@ -1138,6 +1276,21 @@ fn install_extension_folders(target: &Path, curr_dir: &Path) -> anyhow::Result<(
         let _ = std::fs::remove_dir_all(&dest_firefox_ext);
         copy_dir_all(&src, &dest_firefox_ext)?;
     }
+
+    // Stage drag-and-drop CRX3 (.crx) and Firefox (.xpi) packages directly into target dir.
+    let dest_crx = target.join("CXDownloader-Extension.crx");
+    if !EMBEDDED_CRX.is_empty() {
+        let _ = std::fs::write(&dest_crx, EMBEDDED_CRX);
+    } else if let Some(src_crx) = browser_ext::discover_crx_file(curr_dir) {
+        let _ = std::fs::copy(src_crx, &dest_crx);
+    }
+
+    let dest_xpi = target.join("CXDownloader-Firefox.xpi");
+    if !EMBEDDED_XPI.is_empty() {
+        let _ = std::fs::write(&dest_xpi, EMBEDDED_XPI);
+    } else if let Some(src_xpi) = browser_ext::discover_xpi_file(curr_dir) {
+        let _ = std::fs::copy(src_xpi, &dest_xpi);
+    }
     Ok(())
 }
 
@@ -1540,7 +1693,8 @@ fn write_native_host_files(base: &Path, installed_exe: &Path) -> anyhow::Result<
 
     const HOST_NAME: &str = "com.cx_downloader";
     const LEGACY_HOST_NAME: &str = "com.download_craft";
-    const EXTENSION_ID: &str = "pgdhmfgefjnfijmlheboncdmfhcnoikk";
+    let allowed_origins = browser_ext::chromium_allowed_origins(installed_exe.parent());
+    let allowed_extensions = browser_ext::FIREFOX_ALLOWED_EXTENSIONS;
 
     let mut written = Vec::new();
     for browser in ["chrome", "edge", "brave", "opera", "vivaldi", "firefox"] {
@@ -1553,7 +1707,7 @@ fn write_native_host_files(base: &Path, installed_exe: &Path) -> anyhow::Result<
                 "description": "CX Downloader native host",
                 "path": bat.to_string_lossy(),
                 "type": "stdio",
-                "allowed_extensions": ["send-to-cx-downloader@example", "send-to-download-craft@example"]
+                "allowed_extensions": allowed_extensions
             })
         } else {
             serde_json::json!({
@@ -1561,7 +1715,7 @@ fn write_native_host_files(base: &Path, installed_exe: &Path) -> anyhow::Result<
                 "description": "CX Downloader native host",
                 "path": bat.to_string_lossy(),
                 "type": "stdio",
-                "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
+                "allowed_origins": allowed_origins
             })
         };
 
@@ -1571,7 +1725,7 @@ fn write_native_host_files(base: &Path, installed_exe: &Path) -> anyhow::Result<
                 "description": "CX Downloader native host",
                 "path": bat_legacy.to_string_lossy(),
                 "type": "stdio",
-                "allowed_extensions": ["send-to-cx-downloader@example", "send-to-download-craft@example"]
+                "allowed_extensions": allowed_extensions
             })
         } else {
             serde_json::json!({
@@ -1579,7 +1733,7 @@ fn write_native_host_files(base: &Path, installed_exe: &Path) -> anyhow::Result<
                 "description": "CX Downloader native host",
                 "path": bat_legacy.to_string_lossy(),
                 "type": "stdio",
-                "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
+                "allowed_origins": allowed_origins
             })
         };
 

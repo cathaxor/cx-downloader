@@ -101,6 +101,17 @@ struct Incoming {
     /// `setPrefs`: capture settings changed in the extension's popup.
     #[serde(default)]
     pub prefs: Option<serde_json::Value>,
+    /// Live health metadata sent in the `hello` handshake.
+    #[serde(default, alias = "extVersion")]
+    pub ext_version: Option<String>,
+    #[serde(default, alias = "extId")]
+    pub ext_id: Option<String>,
+    #[serde(default, alias = "browserName")]
+    pub browser_name: Option<String>,
+    #[serde(default, alias = "vpnSafe")]
+    pub vpn_safe: Option<bool>,
+    #[serde(default, alias = "incognitoAllowed")]
+    pub incognito_allowed: Option<bool>,
 }
 
 /// One link from a page ("Download all links").
@@ -404,6 +415,56 @@ pub fn heartbeat_path() -> Option<std::path::PathBuf> {
     crate::model::config_dir().map(|p| p.join("ext_heartbeat.json"))
 }
 
+/// Live health snapshot of the browser extension connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionHealth {
+    pub connected: bool,
+    pub last_seen_secs_ago: Option<u64>,
+    pub ext_version: String,
+    pub ext_id: String,
+    pub browser: String,
+    pub vpn_safe: bool,
+    pub incognito_allowed: Option<bool>,
+}
+
+/// Immediately record the full health snapshot from a `hello` handshake
+/// (unthrottled so Setup and Settings banners flip to Connected in <1s).
+fn record_extension_health(msg: &Incoming) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let Some(path) = heartbeat_path() else { return };
+    let _guard = crate::model::fs_lock("ext_heartbeat");
+    if !_guard.owned() {
+        return;
+    }
+    let mut obj = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("last_seen_secs".into(), serde_json::json!(now));
+    if let Some(v) = msg.ext_version.as_deref().filter(|s| !s.trim().is_empty()) {
+        obj.insert("ext_version".into(), serde_json::json!(v.chars().take(32).collect::<String>()));
+    }
+    if let Some(v) = msg.ext_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        obj.insert("ext_id".into(), serde_json::json!(v.chars().take(80).collect::<String>()));
+    }
+    if let Some(v) = msg.browser_name.as_deref().filter(|s| !s.trim().is_empty()) {
+        obj.insert("browser".into(), serde_json::json!(v.chars().take(32).collect::<String>()));
+    }
+    if let Some(v) = msg.vpn_safe {
+        obj.insert("vpn_safe".into(), serde_json::json!(v));
+    }
+    if let Some(v) = msg.incognito_allowed {
+        obj.insert("incognito_allowed".into(), serde_json::json!(v));
+    }
+    if let Ok(bytes) = serde_json::to_vec(&serde_json::Value::Object(obj)) {
+        let _ = crate::model::atomic_write(&path, &bytes);
+    }
+}
+
 /// Record that the extension sent a message / is actively connected right now.
 /// Throttled to at most once every 5s and locked to avoid multi-browser contention.
 pub fn record_extension_heartbeat() {
@@ -428,13 +489,41 @@ pub fn record_extension_heartbeat() {
         if !_guard.owned() {
             return;
         }
-        let data = serde_json::json!({
-            "last_seen_secs": now,
-        });
-        if let Ok(bytes) = serde_json::to_vec(&data) {
+        let mut obj = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        obj.insert("last_seen_secs".into(), serde_json::json!(now));
+        if let Ok(bytes) = serde_json::to_vec(&serde_json::Value::Object(obj)) {
             let _ = crate::model::atomic_write(&path, &bytes);
         }
     }
+}
+
+/// Read live connection status and health diagnostics from `ext_heartbeat.json`.
+pub fn extension_health() -> ExtensionHealth {
+    let mut out = ExtensionHealth {
+        vpn_safe: true,
+        ..Default::default()
+    };
+    let Some(path) = heartbeat_path() else { return out; };
+    let Ok(content) = std::fs::read_to_string(path) else { return out; };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) else { return out; };
+    let Some(last_seen) = v.get("last_seen_secs").and_then(|n| n.as_u64()) else { return out; };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let age = now.saturating_sub(last_seen);
+    out.last_seen_secs_ago = Some(age);
+    out.connected = now >= last_seen && age < 180;
+    out.ext_version = v.get("ext_version").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    out.ext_id = v.get("ext_id").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    out.browser = v.get("browser").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    out.vpn_safe = v.get("vpn_safe").and_then(|b| b.as_bool()).unwrap_or(true);
+    out.incognito_allowed = v.get("incognito_allowed").and_then(|b| b.as_bool());
+    out
 }
 
 /// Check if the browser extension has communicated within the last 180 seconds.
@@ -972,6 +1061,7 @@ pub fn run() -> eframe::Result<()> {
                 *CURRENT_RID.lock().unwrap_or_else(|e| e.into_inner()) = msg.rid;
             match msg.kind.as_str() {
             "hello" => {
+                record_extension_health(&msg);
                 if !PUSHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     std::thread::spawn(push_loop);
                 }

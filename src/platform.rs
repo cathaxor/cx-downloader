@@ -265,10 +265,10 @@ pub fn install_native_host(browser: &str) -> Result<String, String> {
     }
     let mut manifest = serde_json::json!({"name":"com.cx_downloader","description":"CX Downloader native host","path":launcher,"type":"stdio"});
     if browser == "firefox" {
-        manifest["allowed_extensions"] = serde_json::json!(["send-to-cx-downloader@example", "send-to-download-craft@example"]);
+        manifest["allowed_extensions"] = serde_json::json!(crate::browser_ext::FIREFOX_ALLOWED_EXTENSIONS);
     } else {
         manifest["allowed_origins"] =
-            serde_json::json!([format!("chrome-extension://{}/", crate::app::EXTENSION_ID)]);
+            serde_json::json!(crate::browser_ext::chromium_allowed_origins(exe.parent()));
     }
     let path = dir.join("com.cx_downloader.json");
     std::fs::write(

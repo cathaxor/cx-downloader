@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "default_locale": "en",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "__MSG_extDescription__",
   "permissions": [
     "nativeMessaging",
@@ -86,7 +86,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "send-to-cx-downloader@example",
+      "id": "cx-downloader@cathaxor.github.io",
       "strict_min_version": "128.0",
       "data_collection_permissions": {
         "required": [

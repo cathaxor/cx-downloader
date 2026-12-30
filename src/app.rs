@@ -7434,20 +7434,22 @@ pub(crate) fn install_native_host(browser: &str) -> Result<String, String> {
     const LEGACY_HOST_NAME: &str = "com.download_craft";
     let manifest_path = base.join(format!("{browser}.json"));
     let manifest_legacy_path = base.join(format!("{browser}_legacy.json"));
+    let allowed_origins = crate::browser_ext::chromium_allowed_origins(exe.parent());
+    let allowed_extensions = crate::browser_ext::FIREFOX_ALLOWED_EXTENSIONS;
     let manifest = match browser {
         "firefox" => serde_json::json!({
             "name": HOST_NAME,
             "description": "CX Downloader native host",
             "path": bat.to_string_lossy(),
             "type": "stdio",
-            "allowed_extensions": ["send-to-cx-downloader@example", "send-to-download-craft@example"]
+            "allowed_extensions": allowed_extensions
         }),
         _ => serde_json::json!({
             "name": HOST_NAME,
             "description": "CX Downloader native host",
             "path": bat.to_string_lossy(),
             "type": "stdio",
-            "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
+            "allowed_origins": allowed_origins
         }),
     };
     let manifest_legacy = match browser {
@@ -7456,14 +7458,14 @@ pub(crate) fn install_native_host(browser: &str) -> Result<String, String> {
             "description": "CX Downloader native host",
             "path": bat_legacy.to_string_lossy(),
             "type": "stdio",
-            "allowed_extensions": ["send-to-cx-downloader@example", "send-to-download-craft@example"]
+            "allowed_extensions": allowed_extensions
         }),
         _ => serde_json::json!({
             "name": LEGACY_HOST_NAME,
             "description": "CX Downloader native host",
             "path": bat_legacy.to_string_lossy(),
             "type": "stdio",
-            "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
+            "allowed_origins": allowed_origins
         }),
     };
     std::fs::write(
