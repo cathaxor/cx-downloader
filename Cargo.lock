@@ -1098,6 +1098,60 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
+name = "cx-downloader"
+version = "1.4.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "arboard",
+ "cc",
+ "chrono",
+ "clap",
+ "cx-engine",
+ "dirs 5.0.1",
+ "eframe",
+ "egui",
+ "flate2",
+ "futures-util",
+ "image",
+ "md-5",
+ "notify-rust",
+ "raw-window-handle",
+ "rcgen",
+ "reqwest",
+ "rfd",
+ "rustls",
+ "rustls-native-certs",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2 0.10.9",
+ "shlex",
+ "tokio",
+ "tokio-rustls",
+ "tray-icon",
+ "unicode-segmentation",
+ "unrar",
+ "url",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "cx-engine"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "deflate64"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1235,60 +1289,6 @@ name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
-
-[[package]]
-name = "download_craft"
-version = "1.4.0"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "arboard",
- "cc",
- "chrono",
- "clap",
- "dirs 5.0.1",
- "downloadcraft-engine",
- "eframe",
- "egui",
- "flate2",
- "futures-util",
- "image",
- "md-5",
- "notify-rust",
- "raw-window-handle",
- "rcgen",
- "reqwest",
- "rfd",
- "rustls",
- "rustls-native-certs",
- "rustybuzz",
- "serde",
- "serde_json",
- "sevenz-rust2",
- "sha2 0.10.9",
- "shlex",
- "tokio",
- "tokio-rustls",
- "tray-icon",
- "unicode-segmentation",
- "unrar",
- "url",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "downloadcraft-engine"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "dpi"

@@ -32,11 +32,10 @@ def install_tree(root,binary,ytdlp=None):
     stage_extensions(REPO,app)
     bindir=root/'usr/bin';bindir.mkdir(parents=True)
     (bindir/'cx-downloader').symlink_to('../lib/cx-downloader/cx-downloader')
-    (bindir/'download_craft').symlink_to('cx-downloader')
     desktop=root/'usr/share/applications/com.cxdownloader.app.desktop';desktop.parent.mkdir(parents=True);desktop.write_text(DESKTOP)
     icon=root/'usr/share/icons/hicolor/256x256/apps/com.cxdownloader.app.png';icon.parent.mkdir(parents=True);shutil.copy2(REPO/'assets/icon.png',icon)
     docs=root/'usr/share/doc/cx-downloader';docs.mkdir(parents=True)
-    for name in ['LICENSE','PORTABLE-BUILDS.md','RELEASE-NOTES.md']:shutil.copy2(REPO/name,docs/name)
+    for name in ['LICENSE','RELEASE-NOTES.md']:shutil.copy2(REPO/name,docs/name)
     for item in (REPO/'assets/fonts').glob('OFL-*.txt'):shutil.copy2(item,docs/item.name)
     shutil.copy2(REPO/'NOTICE.md',docs/'NOTICE.md')
     for item in (REPO/'licenses').glob('*.txt'):shutil.copy2(item,docs/item.name)
@@ -95,7 +94,6 @@ mkdir -p %{{buildroot}}
 cp -a "{root}/usr" %{{buildroot}}/
 %files
 /usr/bin/cx-downloader
-/usr/bin/download_craft
 /usr/lib/cx-downloader
 /usr/share/applications/com.cxdownloader.app.desktop
 /usr/share/icons/hicolor/256x256/apps/com.cxdownloader.app.png

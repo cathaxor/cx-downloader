@@ -161,18 +161,10 @@
   <b>Download All Links</b> — filter by media type, search, sort, and queue entire pages in one click.
 </p>
 
-<table>
-  <tr>
-    <td width="60%" valign="top">
-      <img src="docs/screenshot-video-bar.jpg" alt="Floating glassmorphic video download bar">
-      <p align="center"><b>In-Page Video Bar</b> — see-through floating download pill with quality picker & Light/Dark sync.</p>
-    </td>
-    <td width="40%" valign="top">
-      <img src="docs/screenshot-download-complete.png" alt="Download complete dialog">
-      <p align="center"><b>Download Complete</b> — open file, open with another app, or reveal in folder.</p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshot-download-complete.png" alt="Download complete dialog" width="54%"><br>
+  <b>Download Complete</b> — open file, open with another app, or reveal in folder.
+</p>
 
 ---
 
@@ -219,20 +211,20 @@ No Chrome Web Store or Edge Add-ons upload is required — the extension ships d
 
 ## ⚡ The Engine
 
-The core multi-connection download engine lives in its own MIT-licensed Rust crate: **[`crates/downloadcraft-engine`](crates/downloadcraft-engine)**.
+The core multi-connection download engine lives in its own MIT-licensed Rust crate: **[`crates/cx-engine`](crates/cx-engine)**.
 
 - **Dynamic Work Stealing**: Whenever a worker finishes its chunk, it splits the slowest remaining segment proportionally to measured throughput — slow connections never bottleneck a transfer.
 - **Zero-Copy Pre-Allocation**: Ranges write directly into their final file offsets with no post-download reassembly pass.
 - **Crash-Safe Resume Journal**: Persists missing ranges cleanly and detects upstream file changes (`ETag`, `Last-Modified`, size) so stale data is never stitched onto a changed file.
 - **Self-Healing & Smart Backoff**: Automatically dials down connections on `429`/`503`/per-IP throttling, refreshes expired signed URLs, and rejects HTML error pages posing as binaries.
 
-| Benchmark (100 MB, 8 connections) | Single-Stream / Legacy | CX Engine (`downloadcraft-engine`) |
+| Benchmark (100 MB, 8 connections) | Single-Stream / Legacy | CX Engine (`cx-engine`) |
 | :--- | :---: | :---: |
 | `speedtest.belwue.net` | 70.6 s | **21.4 s** *(3.3× faster)* |
 | `mirror.nforce.com` | 28.2 s | **19.7 s** *(1.4× faster)* |
 
 ```rust
-use downloadcraft_engine::{Downloader, Job};
+use cx_engine::{Downloader, Job};
 
 let done = Downloader::new(reqwest::Client::new())
     .download(Job::new("https://example.com/file.iso", "file.iso"), progress, control)
@@ -270,7 +262,7 @@ cx-downloader/
 │   ├── debrid.rs / rss.rs      # Debrid Unrestrictor & RSS 2.0 / Atom Auto-Downloader
 │   ├── installer.rs            # Standalone Windows Setup & Uninstall Wizard
 │   └── gpu.rs                  # Low-power iGPU priority + WARP CPU software fallback
-├── crates/downloadcraft-engine/# Reusable MIT-licensed segmented HTTP download crate
+├── crates/cx-engine/           # Reusable MIT-licensed segmented HTTP download crate
 ├── browser-extension/          # Chromium & Firefox MV3 extension + Node test suite
 └── scripts/                    # Cross-platform build & packaging scripts
 ```
@@ -285,7 +277,7 @@ cx-downloader/
 # Build optimized release binary (target\release\cx-downloader.exe)
 cargo build --release
 
-# Run all Rust tests (desktop app, installer, and downloadcraft-engine crate)
+# Run all Rust tests (desktop app, installer, and cx-engine crate)
 cargo test --workspace
 
 # Run all browser extension tests (164 tests)
@@ -295,7 +287,7 @@ node --test browser-extension/*.test.js
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 ```
 
-Cross-platform packaging (macOS Universal & Linux DEB/RPM/AppImage): `python scripts/package.py --platform <windows|macos|linux> --arch <x64|universal>` — see [PORTABLE-BUILDS.md](PORTABLE-BUILDS.md).
+Cross-platform packaging (macOS Universal & Linux DEB/RPM/AppImage): `python scripts/package.py --platform <windows|macos|linux> --arch <x64|universal>`.
 
 ---
 

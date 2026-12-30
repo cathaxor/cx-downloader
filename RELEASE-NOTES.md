@@ -241,11 +241,6 @@
   even while a dialog is open.
 - Double-click a running download, or right-click → **Show download window**, to open its progress window.
 
-## Updating from 0.9.9
-
-Use **Update now** in the app: it downloads this release from GitHub Releases, checks SHA-256 integrity, replaces files, and restarts. Then reload the browser
-extension (chrome://extensions → reload) with the files from this release.
-
 ## Install
 
 **Windows 10/11.**

@@ -1,5 +1,5 @@
 [package]
-name = "download_craft"
+name = "cx-downloader"
 version = "1.4.0"
 edition = "2021"
 description = "CX Downloader — a fast, modern, offline-first download manager (egui GUI + CLI)"
@@ -26,10 +26,10 @@ panic = "abort"
 strip = true
 
 [workspace]
-members = [".", "crates/downloadcraft-engine"]
+members = [".", "crates/cx-engine"]
 
 [dependencies]
-downloadcraft-engine = { path = "crates/downloadcraft-engine", version = "0.1.0" }
+cx-engine = { path = "crates/cx-engine", version = "0.1.0" }
 eframe = "0.32"
 egui = "0.32"
 tokio = { version = "1", features = ["full"] }

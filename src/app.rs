@@ -2339,13 +2339,13 @@ struct ZipPick {
     url: String,
     out_dir: std::path::PathBuf,
     opts: EngineOpts,
-    entries: Vec<(downloadcraft_engine::zip::ZipEntry, bool)>,
+    entries: Vec<(cx_engine::zip::ZipEntry, bool)>,
     status: String,
     busy: bool,
 }
 
 enum ZipMsg {
-    Listed(Result<Vec<downloadcraft_engine::zip::ZipEntry>, String>),
+    Listed(Result<Vec<cx_engine::zip::ZipEntry>, String>),
     Status(String),
     Done(String),
 }
@@ -3929,8 +3929,8 @@ impl CraftApp {
         self.rt.spawn(async move {
             let r = async {
                 let client = opts.build_client().map_err(|e| format!("{e:#}"))?;
-                let request: downloadcraft_engine::RequestFn = Arc::new(move |u: &str| opts.get(&client, u));
-                downloadcraft_engine::zip::list_remote(&request, &url).await.map_err(|e| e.to_string())
+                let request: cx_engine::RequestFn = Arc::new(move |u: &str| opts.get(&client, u));
+                cx_engine::zip::list_remote(&request, &url).await.map_err(|e| e.to_string())
             }
             .await;
             let _ = tx.send(ZipMsg::Listed(r));
@@ -3940,7 +3940,7 @@ impl CraftApp {
     /// Fetch the ticked entries one after another into the ZIP's folder.
     fn zip_fetch_selected(&mut self) {
         let Some(p) = self.zip_pick.as_mut() else { return };
-        let picked: Vec<downloadcraft_engine::zip::ZipEntry> =
+        let picked: Vec<cx_engine::zip::ZipEntry> =
             p.entries.iter().filter(|(e, on)| *on && e.can_extract()).map(|(e, _)| e.clone()).collect();
         if picked.is_empty() {
             p.status = "Tick at least one file.".into();
@@ -3958,7 +3958,7 @@ impl CraftApp {
                     return;
                 }
             };
-            let request: downloadcraft_engine::RequestFn = Arc::new(move |u: &str| opts.get(&client, u));
+            let request: cx_engine::RequestFn = Arc::new(move |u: &str| opts.get(&client, u));
             let (mut ok, n) = (0, picked.len());
             for (i, e) in picked.iter().enumerate() {
                 let _ = tx.send(ZipMsg::Status(format!("{}/{n}: {}", i + 1, e.name)));
@@ -3969,7 +3969,7 @@ impl CraftApp {
                     .filter(|s| !s.is_empty() && *s != "." && *s != "..")
                     .map(crate::engine::sanitize_filename)
                     .collect();
-                match downloadcraft_engine::zip::extract_remote(&request, &url, e, &out_dir.join(rel)).await {
+                match cx_engine::zip::extract_remote(&request, &url, e, &out_dir.join(rel)).await {
                     Ok(_) => ok += 1,
                     Err(err) => {
                         let _ = tx.send(ZipMsg::Status(format!("{}: {err}", e.name)));

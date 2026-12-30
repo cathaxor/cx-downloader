@@ -1,4 +1,4 @@
-//! # downloadcraft-engine
+//! # cx-engine
 //!
 //! A multi-connection HTTP(S) download engine — the one inside
 //! [CX Downloader](https://github.com/cathaxor/cx-downloader) — built
@@ -29,10 +29,10 @@
 //!   HTML error page instead of the file — all caught before they corrupt it.
 //!
 //! ```no_run
-//! use downloadcraft_engine::{Control, Downloader, Job, Progress};
+//! use cx_engine::{Control, Downloader, Job, Progress};
 //! use std::sync::Arc;
 //!
-//! # async fn run() -> Result<(), downloadcraft_engine::Error> {
+//! # async fn run() -> Result<(), cx_engine::Error> {
 //! let client = reqwest::Client::new();
 //! let progress = Arc::new(Progress::default());
 //! let control = Arc::new(Control::default());

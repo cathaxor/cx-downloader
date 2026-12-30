@@ -34,14 +34,6 @@ Redistribution of this font requires keeping this attribution.
 - Source: https://github.com/google/material-design-icons
 - License: Apache-2.0 — https://www.apache.org/licenses/LICENSE-2.0
 
-## Design inspiration
-
-The layout and usability of this app were inspired by modern desktop
-download managers (including AB Download Manager and FluxDown). Inspiration
-means ideas only: every line of code here was written independently for
-this project, and no source files from those projects were copied,
-adapted, or embedded.
-
 ## Rust crates
 
 - `sha2` (© RustCrypto contributors) — MIT / Apache-2.0, used for optional
