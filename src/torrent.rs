@@ -189,6 +189,15 @@ impl BVal {
 
 /// Parses bencode bytes into a `BVal` and returns the bytes consumed.
 pub fn parse_bencode(bytes: &[u8]) -> Result<(BVal, usize)> {
+    parse_bencode_depth(bytes, 0)
+}
+
+const MAX_BENCODE_DEPTH: usize = 64;
+
+fn parse_bencode_depth(bytes: &[u8], depth: usize) -> Result<(BVal, usize)> {
+    if depth > MAX_BENCODE_DEPTH {
+        return Err(anyhow!("bencode nesting depth exceeds limit"));
+    }
     if bytes.is_empty() {
         return Err(anyhow!("unexpected end of bencode data"));
     }
@@ -209,7 +218,7 @@ pub fn parse_bencode(bytes: &[u8]) -> Result<(BVal, usize)> {
             let mut list = Vec::new();
             let mut cursor = 1;
             while cursor < bytes.len() && bytes[cursor] != b'e' {
-                let (val, consumed) = parse_bencode(&bytes[cursor..])?;
+                let (val, consumed) = parse_bencode_depth(&bytes[cursor..], depth + 1)?;
                 list.push(val);
                 cursor += consumed;
             }
@@ -222,13 +231,13 @@ pub fn parse_bencode(bytes: &[u8]) -> Result<(BVal, usize)> {
             let mut dict = BTreeMap::new();
             let mut cursor = 1;
             while cursor < bytes.len() && bytes[cursor] != b'e' {
-                let (key_val, k_consumed) = parse_bencode(&bytes[cursor..])?;
+                let (key_val, k_consumed) = parse_bencode_depth(&bytes[cursor..], depth + 1)?;
                 let key = match key_val {
                     BVal::Bytes(k) => k,
                     _ => return Err(anyhow!("bencode dict key must be string")),
                 };
                 cursor += k_consumed;
-                let (val, v_consumed) = parse_bencode(&bytes[cursor..])?;
+                let (val, v_consumed) = parse_bencode_depth(&bytes[cursor..], depth + 1)?;
                 dict.insert(key, val);
                 cursor += v_consumed;
             }
@@ -248,7 +257,9 @@ pub fn parse_bencode(bytes: &[u8]) -> Result<(BVal, usize)> {
                 .parse()
                 .map_err(|_| anyhow!("invalid string length: {s}"))?;
             let start = colon + 1;
-            let end = start + len;
+            let end = start
+                .checked_add(len)
+                .ok_or_else(|| anyhow!("bencode string length overflow"))?;
             if end > bytes.len() {
                 return Err(anyhow!("bencode string out of bounds"));
             }
@@ -258,16 +269,29 @@ pub fn parse_bencode(bytes: &[u8]) -> Result<(BVal, usize)> {
     }
 }
 
-/// Locates the raw slice of bytes corresponding to the `info` dictionary in a `.torrent` file.
+/// Locates the raw slice of bytes corresponding to the top-level `info` dictionary
+/// in a `.torrent` file by walking the root bencode dictionary keys accurately.
 pub fn find_raw_info_dict(bytes: &[u8]) -> Option<&[u8]> {
-    let key = b"4:info";
-    let pos = bytes.windows(key.len()).position(|w| w == key)?;
-    let start = pos + key.len();
-    if start >= bytes.len() || bytes[start] != b'd' {
+    if bytes.first().copied() != Some(b'd') {
         return None;
     }
-    let (_, consumed) = parse_bencode(&bytes[start..]).ok()?;
-    Some(&bytes[start..start + consumed])
+    let mut cursor = 1usize;
+    while cursor < bytes.len() && bytes[cursor] != b'e' {
+        let (key_val, k_consumed) = parse_bencode_depth(&bytes[cursor..], 1).ok()?;
+        cursor += k_consumed;
+        if cursor >= bytes.len() {
+            return None;
+        }
+        let val_start = cursor;
+        let (_, v_consumed) = parse_bencode_depth(&bytes[cursor..], 1).ok()?;
+        cursor += v_consumed;
+        if let BVal::Bytes(k) = key_val {
+            if k == b"info" && bytes[val_start] == b'd' {
+                return Some(&bytes[val_start..val_start + v_consumed]);
+            }
+        }
+    }
+    None
 }
 
 // ============================================================================
@@ -366,16 +390,21 @@ pub fn parse_torrent_bytes(bytes: &[u8]) -> Result<TorrentMetainfo> {
         .dict_get("info")
         .ok_or_else(|| anyhow!("missing 'info' dictionary in torrent"))?;
 
-    let name = info
+    let raw_name = info
         .dict_get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("unnamed_torrent")
-        .to_string();
+        .unwrap_or("unnamed_torrent");
+    let name = sanitize_torrent_segment(raw_name);
+    let name = if name.is_empty() { "unnamed_torrent".to_string() } else { name };
 
-    let piece_length = info
+    let plen_raw = info
         .dict_get("piece length")
         .and_then(|v| v.as_int())
-        .ok_or_else(|| anyhow!("missing or invalid 'piece length'"))? as u32;
+        .ok_or_else(|| anyhow!("missing or invalid 'piece length'"))?;
+    if plen_raw <= 0 || plen_raw > 64 * 1024 * 1024 {
+        return Err(anyhow!("invalid torrent piece length: {plen_raw}"));
+    }
+    let piece_length = plen_raw as u32;
 
     let pieces_raw = info
         .dict_get("pieces")
@@ -398,6 +427,9 @@ pub fn parse_torrent_bytes(bytes: &[u8]) -> Result<TorrentMetainfo> {
     let total_length: u64;
 
     if let Some(len) = info.dict_get("length").and_then(|v| v.as_int()) {
+        if len < 0 {
+            return Err(anyhow!("negative torrent file length"));
+        }
         total_length = len as u64;
         files.push(TorrentFileInfo {
             path: PathBuf::from(&name),
@@ -407,15 +439,19 @@ pub fn parse_torrent_bytes(bytes: &[u8]) -> Result<TorrentMetainfo> {
     } else if let Some(files_list) = info.dict_get("files").and_then(|v| v.as_list()) {
         let mut cur_offset = 0u64;
         for f in files_list {
-            let flen = f
+            let flen_raw = f
                 .dict_get("length")
                 .and_then(|v| v.as_int())
-                .ok_or_else(|| anyhow!("file missing length"))? as u64;
+                .ok_or_else(|| anyhow!("file missing length"))?;
+            if flen_raw < 0 {
+                return Err(anyhow!("negative file length in torrent"));
+            }
+            let flen = flen_raw as u64;
             let path_parts = f
                 .dict_get("path")
                 .and_then(|v| v.as_list())
                 .ok_or_else(|| anyhow!("file missing path list"))?;
-            let mut file_path = PathBuf::from(sanitize_torrent_segment(&name));
+            let mut file_path = PathBuf::from(&name);
             for p in path_parts {
                 if let Some(seg) = p.as_str() {
                     let clean = sanitize_torrent_segment(seg);
@@ -429,11 +465,25 @@ pub fn parse_torrent_bytes(bytes: &[u8]) -> Result<TorrentMetainfo> {
                 length: flen,
                 offset: cur_offset,
             });
-            cur_offset += flen;
+            cur_offset = cur_offset
+                .checked_add(flen)
+                .ok_or_else(|| anyhow!("torrent total length overflow"))?;
         }
         total_length = cur_offset;
     } else {
         return Err(anyhow!("torrent info missing both length and files"));
+    }
+
+    let expected_pieces = if total_length == 0 {
+        0
+    } else {
+        total_length.div_ceil(piece_length as u64)
+    };
+    if piece_hashes.len() as u64 != expected_pieces {
+        return Err(anyhow!(
+            "torrent piece count mismatch (got {}, expected {expected_pieces})",
+            piece_hashes.len()
+        ));
     }
 
     // Extract announce and announce-list
@@ -474,18 +524,20 @@ pub fn parse_info_dict_bytes(raw_info: &[u8], expected_hash: &[u8; 20], trackers
         return Err(anyhow!("BEP 9 metadata SHA-1 mismatch"));
     }
     let (info, _) = parse_bencode(raw_info).map_err(|e| anyhow!("invalid info dict: {e}"))?;
-    let name = info
+    let raw_name = info
         .dict_get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("unnamed_torrent")
-        .to_string();
-    let piece_length = info
+        .unwrap_or("unnamed_torrent");
+    let name = sanitize_torrent_segment(raw_name);
+    let name = if name.is_empty() { "unnamed_torrent".to_string() } else { name };
+    let plen_raw = info
         .dict_get("piece length")
         .and_then(|v| v.as_int())
-        .ok_or_else(|| anyhow!("missing 'piece length' in info dict"))? as u32;
-    if piece_length == 0 {
-        return Err(anyhow!("piece length cannot be zero"));
+        .ok_or_else(|| anyhow!("missing 'piece length' in info dict"))?;
+    if plen_raw <= 0 || plen_raw > 64 * 1024 * 1024 {
+        return Err(anyhow!("invalid piece length in info dict: {plen_raw}"));
     }
+    let piece_length = plen_raw as u32;
     let pieces_raw = info
         .dict_get("pieces")
         .and_then(|v| v.as_bytes())
@@ -503,25 +555,31 @@ pub fn parse_info_dict_bytes(raw_info: &[u8], expected_hash: &[u8; 20], trackers
     let mut files = Vec::new();
     let total_length: u64;
     if let Some(len) = info.dict_get("length").and_then(|v| v.as_int()) {
-        total_length = len.max(0) as u64;
+        if len < 0 {
+            return Err(anyhow!("negative length in info dict"));
+        }
+        total_length = len as u64;
         files.push(TorrentFileInfo {
-            path: PathBuf::from(sanitize_torrent_segment(&name)),
+            path: PathBuf::from(&name),
             length: total_length,
             offset: 0,
         });
     } else if let Some(files_list) = info.dict_get("files").and_then(|v| v.as_list()) {
         let mut cur_offset = 0u64;
         for f in files_list {
-            let flen = f
+            let flen_raw = f
                 .dict_get("length")
                 .and_then(|v| v.as_int())
-                .ok_or_else(|| anyhow!("file missing length"))?
-                .max(0) as u64;
+                .ok_or_else(|| anyhow!("file missing length"))?;
+            if flen_raw < 0 {
+                return Err(anyhow!("negative file length in info dict"));
+            }
+            let flen = flen_raw as u64;
             let path_parts = f
                 .dict_get("path")
                 .and_then(|v| v.as_list())
                 .ok_or_else(|| anyhow!("file missing path list"))?;
-            let mut file_path = PathBuf::from(sanitize_torrent_segment(&name));
+            let mut file_path = PathBuf::from(&name);
             for p in path_parts {
                 if let Some(seg) = p.as_str() {
                     let clean = sanitize_torrent_segment(seg);
@@ -535,11 +593,25 @@ pub fn parse_info_dict_bytes(raw_info: &[u8], expected_hash: &[u8; 20], trackers
                 length: flen,
                 offset: cur_offset,
             });
-            cur_offset += flen;
+            cur_offset = cur_offset
+                .checked_add(flen)
+                .ok_or_else(|| anyhow!("info dict total length overflow"))?;
         }
         total_length = cur_offset;
     } else {
         return Err(anyhow!("info dict missing both length and files"));
+    }
+
+    let expected_pieces = if total_length == 0 {
+        0
+    } else {
+        total_length.div_ceil(piece_length as u64)
+    };
+    if piece_hashes.len() as u64 != expected_pieces {
+        return Err(anyhow!(
+            "info dict piece count mismatch (got {}, expected {expected_pieces})",
+            piece_hashes.len()
+        ));
     }
 
     Ok(TorrentMetainfo {
@@ -787,7 +859,8 @@ async fn announce_udp(
     // 1. Connection request
     let connection_magic: u64 = 0x41727101980;
     let action_connect: u32 = 0;
-    let transaction_id = 0x12345678u32;
+    let now_mix = chrono::Local::now().timestamp_nanos_opt().unwrap_or(0) as u32;
+    let transaction_id = (now_mix ^ std::process::id().wrapping_mul(0x9E37_79B9)).max(1);
 
     let mut req = [0u8; 16];
     req[0..8].copy_from_slice(&connection_magic.to_be_bytes());
@@ -797,9 +870,12 @@ async fn announce_udp(
     sock.send(&req).await?;
 
     let mut resp = [0u8; 16];
-    tokio::time::timeout(Duration::from_secs(5), sock.recv(&mut resp))
+    let conn_n = tokio::time::timeout(Duration::from_secs(5), sock.recv(&mut resp))
         .await
         .map_err(|_| anyhow!("udp tracker connection timeout"))??;
+    if conn_n < 16 {
+        return Err(anyhow!("udp tracker connect response too short"));
+    }
 
     let resp_action = u32::from_be_bytes([resp[0], resp[1], resp[2], resp[3]]);
     let resp_tx = u32::from_be_bytes([resp[4], resp[5], resp[6], resp[7]]);
@@ -810,7 +886,7 @@ async fn announce_udp(
 
     // 2. Announce request
     let action_announce: u32 = 1;
-    let announce_tx = 0x87654321u32;
+    let announce_tx = transaction_id.wrapping_add(1).max(1);
     let mut ann_pkt = Vec::with_capacity(98);
     ann_pkt.extend_from_slice(connection_id);
     ann_pkt.extend_from_slice(&action_announce.to_be_bytes());
@@ -835,6 +911,11 @@ async fn announce_udp(
 
     if n < 20 {
         return Err(anyhow!("udp tracker announce response too short"));
+    }
+    let ann_action = u32::from_be_bytes([ann_resp[0], ann_resp[1], ann_resp[2], ann_resp[3]]);
+    let ann_tx = u32::from_be_bytes([ann_resp[4], ann_resp[5], ann_resp[6], ann_resp[7]]);
+    if ann_action != 1 || ann_tx != announce_tx {
+        return Err(anyhow!("udp tracker announce rejected (action={ann_action})"));
     }
 
     let mut peers = Vec::new();
@@ -975,6 +1056,7 @@ pub async fn fetch_metadata_from_peer(
                 .dict_get("m")
                 .and_then(|m| m.dict_get("ut_metadata"))
                 .and_then(|v| v.as_int())
+                .filter(|&n| (1..=255).contains(&n))
                 .map(|n| n as u8);
             metadata_size = val
                 .dict_get("metadata_size")
@@ -1001,9 +1083,10 @@ pub async fn fetch_metadata_from_peer(
 
     let mut pieces: Vec<Option<Vec<u8>>> = vec![None; piece_count];
     let mut received = 0usize;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
 
     for _ in 0..(piece_count * 4 + 16) {
-        if received >= piece_count {
+        if received >= piece_count || tokio::time::Instant::now() >= deadline {
             break;
         }
         let Some((id, payload)) = read_peer_msg(&mut stream, Duration::from_secs(6)).await? else {
@@ -1014,10 +1097,23 @@ pub async fn fetch_metadata_from_peer(
         }
         let (hdr, consumed) = parse_bencode(&payload[1..])?;
         let msg_type = hdr.dict_get("msg_type").and_then(|v| v.as_int()).unwrap_or(-1);
-        let piece_idx = hdr.dict_get("piece").and_then(|v| v.as_int()).unwrap_or(-1) as usize;
+        let piece_idx_i64 = hdr.dict_get("piece").and_then(|v| v.as_int()).unwrap_or(-1);
+        if piece_idx_i64 < 0 {
+            continue;
+        }
+        let piece_idx = piece_idx_i64 as usize;
         if msg_type == 1 && piece_idx < piece_count && pieces[piece_idx].is_none() {
-            let data = payload[1 + consumed..].to_vec();
-            pieces[piece_idx] = Some(data);
+            let expected_len = if piece_idx + 1 == piece_count {
+                let rem = total_size % (16 * 1024);
+                if rem == 0 { 16 * 1024 } else { rem }
+            } else {
+                16 * 1024
+            };
+            let data = &payload[1 + consumed..];
+            if data.len() > 16 * 1024 || data.len() != expected_len {
+                return Err(anyhow!("invalid BEP 9 metadata piece length"));
+            }
+            pieces[piece_idx] = Some(data.to_vec());
             received += 1;
         } else if msg_type == 2 {
             return Err(anyhow!("peer rejected metadata request"));
@@ -1044,7 +1140,10 @@ fn bitfield_has(bits: &[u8], piece_idx: usize) -> bool {
     bits.get(byte).map(|&b| (b & mask) != 0).unwrap_or(false)
 }
 
-fn bitfield_set(bits: &mut Vec<u8>, piece_idx: usize) {
+fn bitfield_set(bits: &mut Vec<u8>, piece_idx: usize, max_pieces: usize) {
+    if piece_idx >= max_pieces {
+        return;
+    }
     let byte = piece_idx / 8;
     if byte >= bits.len() {
         bits.resize(byte + 1, 0);
@@ -1212,6 +1311,7 @@ async fn peer_worker_loop(
     // Announce our interest immediately
     write_peer_msg(stream, MSG_INTERESTED, &[]).await?;
 
+    let max_pieces = metainfo.piece_hashes.len();
     // Drain initial Bitfield/Have/Unchoke burst before claiming work
     for _ in 0..8 {
         match read_peer_msg(stream, Duration::from_secs(3)).await {
@@ -1220,7 +1320,7 @@ async fn peer_worker_loop(
             }
             Ok(Some((MSG_HAVE, payload))) if payload.len() == 4 => {
                 let idx = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-                bitfield_set(&mut peer_bits, idx);
+                bitfield_set(&mut peer_bits, idx, max_pieces);
             }
             Ok(Some((MSG_UNCHOKE, _))) => {
                 peer_choking = false;
@@ -1239,7 +1339,8 @@ async fn peer_worker_loop(
     // Wait up to ~10s for unchoke if peer started choked
     let mut wait_rounds = 0;
     while peer_choking && wait_rounds < 5 {
-        if shared.cancelled.load(Ordering::SeqCst) || shared.paused.load(Ordering::SeqCst) {
+        crate::engine::wait_if_paused(shared).await?;
+        if shared.cancelled.load(Ordering::SeqCst) {
             return Ok(());
         }
         match read_peer_msg(stream, Duration::from_secs(2)).await? {
@@ -1247,7 +1348,7 @@ async fn peer_worker_loop(
             Some((MSG_BITFIELD, payload)) => peer_bits = payload,
             Some((MSG_HAVE, payload)) if payload.len() == 4 => {
                 let idx = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-                bitfield_set(&mut peer_bits, idx);
+                bitfield_set(&mut peer_bits, idx, max_pieces);
             }
             _ => {}
         }
@@ -1257,27 +1358,37 @@ async fn peer_worker_loop(
         return Err(anyhow!("peer remained choked"));
     }
 
+    let mut idle_waits = 0u32;
     loop {
-        if shared.cancelled.load(Ordering::SeqCst) || shared.paused.load(Ordering::SeqCst) {
+        crate::engine::wait_if_paused(shared).await?;
+        if shared.cancelled.load(Ordering::SeqCst) {
             return Ok(());
         }
 
-        let piece_idx = {
+        let (piece_idx, any_inflight) = {
             let mut s = swarm.lock().await;
             if s.all_done() {
                 return Ok(());
             }
-            match s.claim_for_peer(&peer_bits) {
-                Some(idx) => idx,
-                None => return Ok(()),
-            }
+            let inflight = s.pieces.iter().any(|&p| p == PieceState::InFlight);
+            (s.claim_for_peer(&peer_bits), inflight)
         };
+        let Some(piece_idx) = piece_idx else {
+            if any_inflight && idle_waits < 60 {
+                idle_waits += 1;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
+            return Ok(());
+        };
+        idle_waits = 0;
 
         let piece_len = piece_size_for(metainfo, piece_idx);
         let fetch_res = download_single_piece(
             stream,
             piece_idx as u32,
             piece_len,
+            max_pieces,
             &mut peer_bits,
             &mut peer_choking,
             shared,
@@ -1328,6 +1439,7 @@ async fn download_single_piece(
     stream: &mut TcpStream,
     piece_idx: u32,
     piece_len: usize,
+    max_pieces: usize,
     peer_bits: &mut Vec<u8>,
     peer_choking: &mut bool,
     shared: &Arc<crate::engine::SharedState>,
@@ -1346,13 +1458,18 @@ async fn download_single_piece(
     let mut received_count = 0usize;
     let mut next_req = 0usize;
     let mut inflight = 0usize;
+    let mut last_progress = tokio::time::Instant::now();
 
     while received_count < total_blocks {
-        if shared.cancelled.load(Ordering::SeqCst) || shared.paused.load(Ordering::SeqCst) {
-            return Err(anyhow!("paused or cancelled"));
+        crate::engine::wait_if_paused(shared).await?;
+        if shared.cancelled.load(Ordering::SeqCst) {
+            return Err(anyhow!("cancelled"));
         }
         if *peer_choking {
             return Err(anyhow!("choked mid-piece"));
+        }
+        if last_progress.elapsed() > Duration::from_secs(45) {
+            return Err(anyhow!("peer stalled mid-piece"));
         }
 
         // Fill request pipeline
@@ -1380,6 +1497,7 @@ async fn download_single_piece(
                             received_mask[pos] = true;
                             received_count += 1;
                             inflight = inflight.saturating_sub(1);
+                            last_progress = tokio::time::Instant::now();
                         }
                     }
                 }
@@ -1392,7 +1510,7 @@ async fn download_single_piece(
             }
             Some((MSG_HAVE, payload)) if payload.len() == 4 => {
                 let idx = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-                bitfield_set(peer_bits, idx);
+                bitfield_set(peer_bits, idx, max_pieces);
             }
             Some((MSG_BITFIELD, payload)) => {
                 *peer_bits = payload;
@@ -1452,9 +1570,9 @@ pub async fn download_torrent_with_peers(
     let mut verified_bytes = 0u64;
 
     for (i, expected_hash) in metainfo.piece_hashes.iter().enumerate() {
-        if shared.cancelled.load(Ordering::SeqCst) || shared.paused.load(Ordering::SeqCst) {
-            shared.set_phase("Paused");
-            return Ok(());
+        crate::engine::wait_if_paused(&shared).await?;
+        if shared.cancelled.load(Ordering::SeqCst) {
+            return Err(anyhow!("cancelled"));
         }
         if let Some(buf) = read_piece_from_files(&dest_dir, &metainfo, i).await {
             if sha1(&buf) == *expected_hash {
@@ -1508,9 +1626,8 @@ pub async fn download_torrent_with_peers(
         let _ = h.await;
     }
 
-    if shared.cancelled.load(Ordering::SeqCst) || shared.paused.load(Ordering::SeqCst) {
-        shared.set_phase("Paused");
-        return Ok(());
+    if shared.cancelled.load(Ordering::SeqCst) {
+        return Err(anyhow!("cancelled"));
     }
 
     let done = swarm.lock().await.all_done();
@@ -1538,21 +1655,23 @@ pub async fn start_torrent(
 
     let mut metainfo = if url_or_path.starts_with("magnet:?") {
         parse_magnet(&url_or_path)?
-    } else {
-        let p = Path::new(&url_or_path);
-        if p.exists() {
-            parse_torrent_file(p)?
-        } else {
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .build()?;
-            let resp = client.get(&url_or_path).send().await?;
-            if !resp.status().is_success() {
-                return Err(anyhow!("Failed to download .torrent file: HTTP {}", resp.status()));
-            }
-            let bytes = resp.bytes().await?;
-            parse_torrent_bytes(&bytes)?
+    } else if crate::model::is_local_torrent_file(&url_or_path) {
+        parse_torrent_file(Path::new(&url_or_path))?
+    } else if url_or_path.starts_with("http://") || url_or_path.starts_with("https://") {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()?;
+        let resp = client.get(&url_or_path).send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("Failed to download .torrent file: HTTP {}", resp.status()));
         }
+        let bytes = resp.bytes().await?;
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err(anyhow!(".torrent file exceeds 32 MiB limit"));
+        }
+        parse_torrent_bytes(&bytes)?
+    } else {
+        return Err(anyhow!("Unsupported torrent source: {url_or_path}"));
     };
 
     if let Ok(mut g) = shared.resolved_name.lock() {
@@ -1596,9 +1715,9 @@ pub async fn start_torrent(
         ));
         let mut resolved_info: Option<Vec<u8>> = None;
         for addr in peers.iter().take(12) {
-            if shared.cancelled.load(Ordering::SeqCst) || shared.paused.load(Ordering::SeqCst) {
-                shared.set_phase("Paused");
-                return Ok(());
+            crate::engine::wait_if_paused(&shared).await?;
+            if shared.cancelled.load(Ordering::SeqCst) {
+                return Err(anyhow!("cancelled"));
             }
             if let Ok(raw) = fetch_metadata_from_peer(*addr, &metainfo.info_hash, &peer_id).await {
                 resolved_info = Some(raw);

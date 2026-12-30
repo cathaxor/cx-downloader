@@ -82,40 +82,20 @@ fn main() -> eframe::Result<()> {
     model::migrate_config();
     if let Err(e)=model::secure_config_directory() { eprintln!("Could not protect application state directory: {e}"); }
     install_panic_hook();
-    // Native-messaging host mode for the browser extension:
-    // launched by Chrome/Edge/Firefox, speaks length-prefixed JSON on stdio.
+    // Native-messaging host and standalone dialog dispatch: check ONLY the primary
+    // mode flag (`args.get(1)`) so untrusted values passed after `--filename` or
+    // `--url` can never smuggle a mode switch like `--native-host`.
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--native-host") {
-        return native_host::run();
-    }
-    // IDM-style standalone "Download File Info" dialog (one OS window per
-    // captured download, always on top). Spawned by the native host.
-    if args.iter().any(|a| a == "--confirm-download") {
-        return confirm::run();
-    }
-    // IDM-style "Download all links" picker (spawned by the native host).
-    if args.iter().any(|a| a == "--links") {
-        return links::run();
-    }
-    // IDM-style standalone per-download progress window.
-    if args.iter().any(|a| a == "--progress") {
-        return progress::run();
-    }
-    // IDM-style standalone "Download complete" dialog (popped by the app when
-    // a download finishes).
-    if args.iter().any(|a| a == "--complete") {
-        return complete::run();
-    }
-    // P3.3 companions: drop basket + mini status.
-    if args.iter().any(|a| a == "--basket") {
-        return basket::run_basket();
-    }
-    // Standalone Settings window (two-pane, separate OS window).
-    if args.iter().any(|a| a == "--settings") {
-        return settings::run();
-    }
-    if args.iter().any(|a| a == "--mini") {
-        return basket::run_mini();
+    match args.get(1).map(String::as_str) {
+        Some("--native-host") => return native_host::run(),
+        Some("--confirm-download") => return confirm::run(),
+        Some("--links") => return links::run(),
+        Some("--progress") => return progress::run(),
+        Some("--complete") => return complete::run(),
+        Some("--basket") => return basket::run_basket(),
+        Some("--settings") => return settings::run(),
+        Some("--mini") => return basket::run_mini(),
+        _ => {}
     }
     // Started by a one-click update: wait for the old version to close,
     // then start the window as usual.

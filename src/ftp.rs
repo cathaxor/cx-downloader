@@ -18,7 +18,7 @@ use crate::engine::{io_message, mutex_guard, resume_offset, EngineOpts, RateLimi
 use anyhow::{anyhow, Result};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Control-connection halves and a data connection, plain or TLS alike.
 type CtlR = tokio::io::BufReader<Box<dyn AsyncRead + Unpin + Send>>;
@@ -58,16 +58,26 @@ fn parse_target(url: &str) -> Result<FtpTarget> {
     }
     // The URL parser hands back percent-encoded text; the server wants the
     // real names (`ftp://h/My%20File.zip` is the file "My File.zip").
+    // Reject CR/LF/NUL after percent-decoding to block FTP command injection.
+    let user = if u.username().is_empty() {
+        "anonymous".to_string()
+    } else {
+        percent_decode(u.username())
+    };
+    let pass = u.password().map(percent_decode).unwrap_or_else(|| "anonymous@".to_string());
+    let path = if u.path().is_empty() { "/".to_string() } else { percent_decode(u.path()) };
+    if [&user, &pass, &path]
+        .iter()
+        .any(|s| s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0))
+    {
+        return Err(anyhow!("ftp URL contains forbidden control characters (CR/LF/NUL)"));
+    }
     Ok(FtpTarget {
         host,
         port: u.port().unwrap_or(if tls == Tls::Implicit { 990 } else { 21 }),
-        user: if u.username().is_empty() {
-            "anonymous".to_string()
-        } else {
-            percent_decode(u.username())
-        },
-        pass: u.password().map(percent_decode).unwrap_or_else(|| "anonymous@".to_string()),
-        path: if u.path().is_empty() { "/".to_string() } else { percent_decode(u.path()) },
+        user,
+        pass,
+        path,
         tls,
     })
 }
@@ -101,7 +111,13 @@ fn tls_connector() -> tokio_rustls::TlsConnector {
 async fn tls_wrap(t: &FtpTarget, tcp: tokio::net::TcpStream) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let name = rustls::pki_types::ServerName::try_from(t.host.clone())
         .map_err(|_| anyhow!("FTPS: {} is not a valid server name", t.host))?;
-    tls_connector().connect(name, tcp).await.map_err(|e| {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tls_connector().connect(name, tcp),
+    )
+    .await
+    .map_err(|_| anyhow!("FTPS: TLS handshake timed out"))?
+    .map_err(|e| {
         let m = e.to_string();
         if m.contains("certificate") || m.contains("UnknownIssuer") {
             anyhow!("FTPS: the server's certificate is not trusted ({m})")
@@ -161,15 +177,30 @@ async fn greeting<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<()> {
     Ok(())
 }
 
-/// The data connection for a PASV reply. Some servers behind NAT announce a
-/// private or empty address: then the control connection's host is used.
+/// The data connection for a PASV reply. Servers behind NAT or malicious
+/// servers announcing loopback/link-local/private/unspecified addresses are
+/// steered back to the control connection's host to block PASV SSRF.
 async fn open_data(t: &FtpTarget, pasv_text: &str) -> Result<tokio::net::TcpStream> {
     let (ip, port) = parse_pasv(pasv_text)?;
     let host = match ip.parse::<std::net::Ipv4Addr>() {
-        Ok(a) if a.is_unspecified() || (a.is_private() && !host_is_private(&t.host)) => t.host.clone(),
+        Ok(a)
+            if a.is_unspecified()
+                || a.is_broadcast()
+                || a.is_multicast()
+                || ((a.is_private() || a.is_loopback() || a.is_link_local())
+                    && !host_is_private(&t.host)) =>
+        {
+            t.host.clone()
+        }
         _ => ip,
     };
-    let s = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|e| anyhow!("ftp data connect: {e}"))?;
+    let s = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tokio::net::TcpStream::connect((host.as_str(), port)),
+    )
+    .await
+    .map_err(|_| anyhow!("ftp data connect timed out"))?
+    .map_err(|e| anyhow!("ftp data connect: {e}"))?;
     let _ = s.set_nodelay(true);
     Ok(s)
 }
@@ -220,49 +251,66 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Read one reply (single- or multi-line `code-…code …`) from the control
-/// connection. Returns (code, full text).
+/// connection with strict byte cap and timeout. Returns (code, full text).
 async fn read_reply<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<(u32, String)> {
+    const MAX_REPLY_BYTES: usize = 16 * 1024;
     let mut text = String::new();
-    let mut code = 0u32;
+    let mut open_code: Option<u32> = None;
     loop {
-        let mut line = String::new();
-        if r.read_line(&mut line).await.map_err(|e| anyhow!("ftp control: {e}"))? == 0 {
+        let mut raw = Vec::new();
+        let n = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            r.take((MAX_REPLY_BYTES - text.len() + 1) as u64).read_until(b'\n', &mut raw),
+        )
+        .await
+        .map_err(|_| anyhow!("ftp control reply timed out"))?
+        .map_err(|e| anyhow!("ftp control: {e}"))?;
+        if n == 0 {
             return Err(anyhow!("ftp server closed the connection ({text})"));
         }
+        let line = String::from_utf8_lossy(&raw);
         text.push_str(line.trim_end());
         text.push(' ');
+        if text.len() > MAX_REPLY_BYTES {
+            return Err(anyhow!("ftp server sent an overlong reply"));
+        }
         if line.len() >= 4 {
             if let Ok(c) = line[..3].parse::<u32>() {
-                code = code.max(c);
-                if line.as_bytes().get(3) == Some(&b' ') {
-                    break;
+                let sep = line.as_bytes()[3];
+                if open_code.is_none() && (sep == b' ' || sep == b'-') {
+                    open_code = Some(c);
+                }
+                if sep == b' ' && open_code == Some(c) {
+                    return Ok((c, text.trim().to_string()));
                 }
             }
         }
-        if text.len() > 16 * 1024 {
-            return Err(anyhow!("ftp server sent an overlong reply"));
-        }
     }
-    Ok((code, text.trim().to_string()))
 }
 
 async fn cmd<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin>(w: &mut W, r: &mut R, line: &str) -> Result<(u32, String)> {
-    w.write_all(line.as_bytes()).await.map_err(|e| anyhow!(io_message(&e)))?;
-    w.write_all(b"\r\n").await.map_err(|e| anyhow!(io_message(&e)))?;
-    w.flush().await.map_err(|e| anyhow!(io_message(&e)))?;
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        w.write_all(line.as_bytes()).await.map_err(|e| anyhow!(io_message(&e)))?;
+        w.write_all(b"\r\n").await.map_err(|e| anyhow!(io_message(&e)))?;
+        w.flush().await.map_err(|e| anyhow!(io_message(&e)))?;
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    .map_err(|_| anyhow!("ftp control write timed out"))??;
     read_reply(r).await
 }
 
 fn parse_pasv(text: &str) -> Result<(String, u16)> {
     let s = text.find('(').and_then(|a| text[a + 1..].find(')').map(|b| text[a + 1..a + 1 + b].to_string()));
     let s = s.ok_or_else(|| anyhow!("ftp server sent an unparseable PASV reply"))?;
-    let nums: Vec<u16> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let nums: Vec<u8> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     if nums.len() != 6 {
         return Err(anyhow!("ftp server sent an unparseable PASV reply"));
     }
+    let port = (u16::from(nums[4]) << 8) | u16::from(nums[5]);
     Ok((
         format!("{}.{}.{}.{}", nums[0], nums[1], nums[2], nums[3]),
-        nums[4] * 256 + nums[5],
+        port,
     ))
 }
 
@@ -314,7 +362,17 @@ async fn download_ftp_single(
     shared: Arc<SharedState>,
     limiter: Arc<RateLimiter>,
 ) -> Result<()> {
-    let t = parse_target(url)?;
+    let mut t = parse_target(url)?;
+    if t.user == "anonymous" && !opts.username.trim().is_empty() {
+        let u = opts.username.trim();
+        let p = opts.password.as_str();
+        if !u.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+            && !p.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+        {
+            t.user = u.to_string();
+            t.pass = p.to_string();
+        }
+    }
     if let Some(parent) = dest.parent() {
         if !parent.as_os_str().is_empty() {
             tokio::fs::create_dir_all(parent).await?;

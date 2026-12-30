@@ -91,8 +91,8 @@ pub fn classify(raw: &str) -> Option<Link> {
                 "drawings" => "png",
                 _ => return None,
             };
-            // An export URL a user pasted keeps its own format.
-            if segs.last() == Some(&"export") {
+            // An export URL a user pasted keeps its own format (including drawings/export/svg|pdf).
+            if segs.contains(&"export") {
                 return Some(Link::Export { url: raw.trim().to_string() });
             }
             let path = if kind == "drawings" { "export/png".to_string() } else { format!("export?format={format}") };
@@ -144,42 +144,48 @@ fn html_unescape(s: &str) -> String {
 }
 
 /// The download form on Drive's virus-scan page, as the URL it submits to.
-/// `None` when the page has no such form.
+/// Scans every `<form>` tag on the page (not just the first) so header/search
+/// forms before `#download-form` never hide the real download form.
 pub fn form_target(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
-    let start = lower.find("<form")?;
-    let end = lower[start..].find("</form").map(|e| start + e).unwrap_or(html.len());
-    let form = &html[start..end];
-    let open_end = form.find('>')?;
-    let action = attr(&form[..open_end], "action")?;
-    let mut target = url::Url::parse(&action).ok()?;
-    let host = host_of(&target);
-    if target.scheme() != "https" || !(host == "drive.usercontent.google.com" || host == "drive.google.com") {
-        return None;
-    }
-    let mut fields = Vec::new();
-    let flower = form.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = flower[from..].find("<input") {
-        let at = from + i;
-        let close = flower[at..].find('>').map(|e| at + e).unwrap_or(form.len());
-        let tag = &form[at..close];
-        from = close;
-        if let (Some(name), Some(value)) = (attr(tag, "name"), attr(tag, "value")) {
-            fields.push((name, value));
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<form") {
+        let start = cursor + rel;
+        let end = lower[start..].find("</form").map(|e| start + e).unwrap_or(html.len());
+        cursor = end.max(start + 5);
+        let form = &html[start..end];
+        let Some(open_end) = form.find('>') else { continue };
+        let Some(action) = attr(&form[..open_end], "action") else { continue };
+        let Ok(mut target) = url::Url::parse(&action) else { continue };
+        let host = host_of(&target);
+        if target.scheme() != "https" || !(host == "drive.usercontent.google.com" || host == "drive.google.com") {
+            continue;
         }
-    }
-    if !fields.iter().any(|(k, _)| k == "id") {
-        return None;
-    }
-    target.set_query(None);
-    {
-        let mut q = target.query_pairs_mut();
-        for (k, v) in &fields {
-            q.append_pair(k, v);
+        let mut fields = Vec::new();
+        let flower = form.to_ascii_lowercase();
+        let mut from = 0;
+        while let Some(i) = flower[from..].find("<input") {
+            let at = from + i;
+            let close = flower[at..].find('>').map(|e| at + e).unwrap_or(form.len());
+            let tag = &form[at..close];
+            from = close;
+            if let (Some(name), Some(value)) = (attr(tag, "name"), attr(tag, "value")) {
+                fields.push((name, value));
+            }
         }
+        if !fields.iter().any(|(k, _)| k == "id") {
+            continue;
+        }
+        target.set_query(None);
+        {
+            let mut q = target.query_pairs_mut();
+            for (k, v) in &fields {
+                q.append_pair(k, v);
+            }
+        }
+        return Some(target.to_string());
     }
-    Some(target.to_string())
+    None
 }
 
 /// Turn a Drive / Docs link into the address that serves the file itself.
@@ -217,19 +223,25 @@ pub async fn resolve(client: &reqwest::Client, opts: &crate::engine::EngineOpts,
     if status == reqwest::StatusCode::NOT_FOUND {
         return Err(anyhow!("Google Drive has no file with this link (deleted, or the link is wrong)"));
     }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return Err(anyhow!("Google Drive temporarily refused the request (HTTP {status}) — try again shortly"));
+    }
     let html = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|c| c.contains("text/html"));
+        .is_some_and(|c| c.to_ascii_lowercase().contains("text/html"));
     if !html {
         // Small files: the first answer is already the file.
         return Ok(resp.url().to_string());
     }
-    // The virus-scan page: read it (it is small) and follow its form.
+    // The virus-scan page: read it (it is small) with a read timeout and follow its form.
     let mut body = Vec::new();
     let mut stream = resp;
-    while let Some(chunk) = stream.chunk().await? {
+    while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(20), stream.chunk())
+        .await
+        .map_err(|_| anyhow!("Google Drive confirmation page timed out"))??
+    {
         body.extend_from_slice(&chunk);
         if body.len() > 512 * 1024 {
             break;

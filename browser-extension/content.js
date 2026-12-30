@@ -8,8 +8,8 @@
   // rejects messages from any other version with a "reload this tab"
   // error, so a stale script can never fail mysteriously.
   const EXT_VER = (() => {
-    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.1"; }
-    catch (e) { return "1.2.1"; }
+    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.3.2"; }
+    catch (e) { return "1.3.2"; }
   })();
   // Promise-style calls (the `await api.*` one below) go through this handle
   // so one file serves both engines: Firefox exposes the promise-returning
@@ -1756,19 +1756,36 @@
     const bar = host && host.shadowRoot && host.shadowRoot.querySelector(".bar");
     if (!bar) return;
     const set = (k, v) => bar.style.setProperty(k, v);
-    set("--bg", "#0d1117");
-    set("--glass", "rgba(13,17,23,.86)");
-    set("--acc", "linear-gradient(135deg,#2563eb,#38bdf8)");
-    set("--fg", "#f1f5f9");
-    set("--line", "rgba(148,163,184,.22)");
-    set("--line-hi", "rgba(56,189,248,.42)");
-    set("--hover", "rgba(255,255,255,.07)");
-    set("--dim", "#94a3b8");
-    set("--ok", "#34d399");
-    set("--shadow", "0 8px 24px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.07)");
-    set("--x-bg", "rgba(239,68,68,.18)");
-    set("--x-fg", "#fca5a5");
-    host.style.colorScheme = "dark";
+    const light = dcThemeMode() === "light";
+    if (light) {
+      set("--bg", "#f8fafc");
+      set("--glass", "rgba(248,250,252,.92)");
+      set("--acc", "linear-gradient(135deg,#2563eb,#0ea5e9)");
+      set("--fg", "#0f172a");
+      set("--line", "rgba(15,23,42,.15)");
+      set("--line-hi", "rgba(37,99,235,.42)");
+      set("--hover", "rgba(15,23,42,.05)");
+      set("--dim", "#64748b");
+      set("--ok", "#16a34a");
+      set("--shadow", "0 8px 24px rgba(15,23,42,.16), inset 0 1px 0 rgba(255,255,255,.8)");
+      set("--x-bg", "rgba(239,68,68,.14)");
+      set("--x-fg", "#dc2626");
+      host.style.colorScheme = "light";
+    } else {
+      set("--bg", "#0d1117");
+      set("--glass", "rgba(13,17,23,.86)");
+      set("--acc", "linear-gradient(135deg,#2563eb,#38bdf8)");
+      set("--fg", "#f1f5f9");
+      set("--line", "rgba(148,163,184,.22)");
+      set("--line-hi", "rgba(56,189,248,.42)");
+      set("--hover", "rgba(255,255,255,.07)");
+      set("--dim", "#94a3b8");
+      set("--ok", "#34d399");
+      set("--shadow", "0 8px 24px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.07)");
+      set("--x-bg", "rgba(239,68,68,.18)");
+      set("--x-fg", "#fca5a5");
+      host.style.colorScheme = "dark";
+    }
   }
   // The bar's natural width, measured once it is in the page.
   function barWidth(host) {
@@ -1983,22 +2000,23 @@
   function hidePanels() { allPanels().forEach((p) => { p.style.display = "none"; }); }
 
   let dcAppConnected = false;
+  // Pure DOM badge builder (zero innerHTML, compliant with YouTube Trusted Types CSP).
+  function setConnBadge(el, connected) {
+    if (!el) return;
+    el.textContent = "";
+    const dot = document.createElement("span");
+    dot.style.cssText = "width:6px;height:6px;border-radius:50%;display:inline-block;background:" + (connected ? "#22c55e" : "#71717a") + ";";
+    el.appendChild(dot);
+    el.appendChild(document.createTextNode(connected ? "App Connected" : "Browser Only"));
+    el.style.color = connected ? "#34d399" : "#94a3b8";
+    el.style.borderColor = connected ? "rgba(52,211,153,0.32)" : "rgba(148,163,184,0.22)";
+  }
   function updateAppConnected() {
     try {
       chrome.runtime.sendMessage({ type: "getState" }, (res) => {
         if (!chrome.runtime.lastError && res) {
           dcAppConnected = !!res.hostOk;
-          document.querySelectorAll("[data-dc-conn-badge]").forEach((b) => {
-            if (dcAppConnected) {
-              b.style.color = "#4ade80";
-              b.style.borderColor = "rgba(34,197,94,0.3)";
-              b.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:#22c55e;display:inline-block;"></span>App Connected';
-            } else {
-              b.style.color = "#a1a1aa";
-              b.style.borderColor = "#29292e";
-              b.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:#71717a;display:inline-block;"></span>Browser Only';
-            }
-          });
+          document.querySelectorAll("[data-dc-conn-badge]").forEach((b) => setConnBadge(b, dcAppConnected));
         }
       });
     } catch (e) {}
@@ -2139,10 +2157,8 @@
     sendTitleRow.appendChild(dcText(s.sendLabel || dcT("panelSendLink", "Send video link to app"), "text", "font-size:11px;font-weight:600;"));
     const connBadge = document.createElement("span");
     connBadge.setAttribute("data-dc-conn-badge", "1");
-    connBadge.style.cssText = "font-size:10px;padding:2px 8px;border-radius:99px;background:rgba(19,25,36,.85);border:1px solid " + (dcAppConnected ? "rgba(52,211,153,0.32)" : "rgba(148,163,184,0.22)") + ";color:" + (dcAppConnected ? "#34d399" : "#94a3b8") + ";font-weight:600;display:inline-flex;align-items:center;gap:5px;";
-    connBadge.innerHTML = dcAppConnected
-      ? '<span style="width:6px;height:6px;border-radius:50%;background:#22c55e;display:inline-block;"></span>App Connected'
-      : '<span style="width:6px;height:6px;border-radius:50%;background:#71717a;display:inline-block;"></span>Browser Only';
+    connBadge.style.cssText = "font-size:10px;padding:2px 8px;border-radius:99px;background:rgba(19,25,36,.85);border:1px solid rgba(148,163,184,0.22);font-weight:600;display:inline-flex;align-items:center;gap:5px;";
+    setConnBadge(connBadge, dcAppConnected);
     sendTitleRow.appendChild(connBadge);
     sendTxt.appendChild(sendTitleRow);
     sendTxt.appendChild(dcText(s.hint || "", "muted", "font-size:9px;margin-top:1px;line-height:1.35;"));
@@ -2250,35 +2266,41 @@
       b.type = "button";
       b.setAttribute("data-dc-p", role);
       const isPrimary = role === "btnp";
+      const curT = () => (panel._dcT || dcPanelTokens());
+      const restStyle = () => {
+        const t = curT();
+        if (b.getAttribute("data-dc-p") === "btnp") {
+          b.style.background = "#2563eb";
+          b.style.borderColor = "#3b82f6";
+          b.style.color = "#ffffff";
+        } else {
+          b.style.background = t.card;
+          b.style.borderColor = t.border;
+          b.style.color = t.text;
+        }
+      };
       b.style.cssText = "display:flex;align-items:center;justify-content:center;gap:5px;flex:1;box-sizing:border-box;"
         + "padding:7px 12px;margin:0;border-radius:6px;border:1px solid;cursor:pointer;"
-        + "font:600 11px/1.2 system-ui,'Segoe UI',sans-serif;"
-        + (isPrimary
-          ? "background:#1c1c1c;border-color:#333333;color:#ffffff;"
-          : "background:#0a0a0a;border-color:#292929;color:#ffffff;");
+        + "font:600 11px/1.2 system-ui,'Segoe UI',sans-serif;transition:background-color .15s ease,border-color .15s ease;";
+      restStyle();
       if (label) {
         const txt = dcText(label, null, "white-space:nowrap;color:inherit;font-weight:inherit;");
         b.appendChild(txt);
       }
       if (icon) b.appendChild(svgIcon(11, icon, 2.5));
       b.onmouseenter = () => {
+        const t = curT();
         if (b.getAttribute("data-dc-p") === "btnp") {
-          b.style.background = "#282828";
-          b.style.borderColor = "#484848";
+          b.style.background = "#1d4ed8";
+          b.style.borderColor = "#60a5fa";
+          b.style.color = "#ffffff";
         } else {
-          b.style.background = "#161616";
-          b.style.borderColor = "#383838";
+          b.style.background = t.hover;
+          b.style.borderColor = t.accent;
+          b.style.color = t.text;
         }
       };
-      b.onmouseleave = () => {
-        if (b.getAttribute("data-dc-p") === "btnp") {
-          b.style.background = "#1c1c1c";
-          b.style.borderColor = "#333333";
-        } else {
-          b.style.background = "#0a0a0a";
-          b.style.borderColor = "#292929";
-        }
-      };
+      b.onmouseleave = () => restStyle();
       b.onclick = (ev) => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (on) on();
@@ -2817,11 +2839,12 @@
       if (e.st) sizePairs.push({ item: it, sizeEl: it.sizeEl, st: e.st });
     });
     // "Other Files": subtitle tracks and audio-only streams as chips.
+    const subBase = fname.replace(/\.[a-z0-9]{2,5}$/i, "");
     for (const sb of (info.subs || [])) {
       api.addChip({
         label: `📄 VTT ${sb.label}`,
         tip: sb.url.slice(0, 120),
-        send: () => sendDownload(sb.url, `${fname} [${sb.lang || sb.label}].vtt`, "text/vtt", null, null, null, null),
+        send: () => sendDownload(sb.url, `${subBase} [${sb.lang || sb.label}].vtt`, "text/vtt", null, null, null, null),
       });
     }
     for (const st of (info.audio || [])) {

@@ -969,6 +969,10 @@ fn load_cols() -> [f32; 3] {
 }
 
 fn save_cols(cols: &[f32; 3]) {
+    let _guard = crate::model::fs_lock("ui-settings");
+    if !_guard.owned() {
+        return;
+    }
     let Some(path) = config_dir().map(|d| d.join("ui.json")) else { return };
     let mut v: serde_json::Value = std::fs::read_to_string(&path)
         .ok()
@@ -1037,13 +1041,17 @@ pub fn run() -> eframe::Result<()> {
             Row { url: l.url, text: l.text, name, guessed_name: true, kind, size: None, checked, probe: Probe::Pending }
         })
         .collect();
-    let rt = std::sync::Arc::new(
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("tokio runtime"),
-    );
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => std::sync::Arc::new(rt),
+        Err(e) => {
+            eprintln!("links window: failed to create async runtime: {e}");
+            return Ok(());
+        }
+    };
     let mut app = LinksApp {
         page_url: batch.page_url,
         title: batch.title,

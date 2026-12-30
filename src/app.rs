@@ -389,9 +389,14 @@ pub fn visuals_for(theme: &str) -> egui::Visuals {
 /// Does `theme` ("system" | "dark" | "light" | "black") resolve to a dark
 /// palette right now? "system" follows the OS and falls back to dark when the
 /// platform reports no theme.
-pub fn theme_is_dark(_ctx: &egui::Context, theme: &str) -> bool {
+pub fn theme_is_dark(ctx: &egui::Context, theme: &str) -> bool {
     match theme {
         "light" => false,
+        "system" => match ctx.system_theme() {
+            Some(egui::Theme::Light) => false,
+            Some(egui::Theme::Dark) => true,
+            None => true,
+        },
         _ => true,
     }
 }
@@ -2241,6 +2246,7 @@ enum HitKind {
     Slider(SliderId, f64, f64, bool), // id, min, max, log
     Field(&'static str),
     ComboAnchor,
+    ComboItem(&'static str),
     /// Queue v2 reorder: (item id, -1 up / +1 down).
     QMove(u64, i32),
 }
@@ -2584,7 +2590,7 @@ pub struct CraftApp {
     debrid_cfg: crate::debrid::DebridConfig,
     rss_feeds: Vec<crate::rss::RssFeed>,
     last_rss_check: Option<Instant>,
-    rss_rx: Option<std::sync::mpsc::Receiver<Vec<(String, String, String, String)>>>,
+    rss_rx: Option<std::sync::mpsc::Receiver<Vec<(String, Option<String>, Vec<(String, String, String)>)>>>,
 }
 
 impl CraftApp {
@@ -3172,44 +3178,56 @@ impl CraftApp {
     /// Periodically fetches enabled RSS/Atom feeds and queues matching new items.
     fn poll_rss(&mut self) {
         if let Some(rx) = &self.rss_rx {
-            if let Ok(found) = rx.try_recv() {
-                self.rss_rx = None;
-                let mut changed_feeds = false;
-                let mut added_count = 0usize;
-                for (feed_id, guid, title, link) in found {
-                    if let Some(f) = self.rss_feeds.iter_mut().find(|f| f.id == feed_id) {
-                        f.last_checked_guid = Some(guid.clone());
-                        changed_feeds = true;
+            match rx.try_recv() {
+                Ok(feed_results) => {
+                    self.rss_rx = None;
+                    let mut changed_feeds = false;
+                    let mut added_count = 0usize;
+                    for (feed_id, newest_guid, matched_items) in feed_results {
+                        if let Some(guid) = newest_guid {
+                            if let Some(f) = self.rss_feeds.iter_mut().find(|f| f.id == feed_id) {
+                                if f.last_checked_guid.as_deref() != Some(guid.as_str()) {
+                                    f.last_checked_guid = Some(guid);
+                                    changed_feeds = true;
+                                }
+                            }
+                        }
+                        for (_guid, title, link) in matched_items {
+                            if self.downloads.iter().any(|d| d.url == link) {
+                                continue;
+                            }
+                            if !(crate::model::is_download_url(&link) || crate::model::is_torrent(&link)) {
+                                continue;
+                            }
+                            let name = crate::engine::sanitize_filename(&title);
+                            let mut item = DownloadItem::new(
+                                0,
+                                link,
+                                if name.is_empty() { "rss_download".to_string() } else { name },
+                                self.add_dir.clone(),
+                                self.connections_default,
+                            );
+                            if self.persist_new_item(&mut item) {
+                                let id = item.id;
+                                self.downloads.retain(|d| d.id != id);
+                                self.downloads.push(item);
+                                self.start(id);
+                                added_count += 1;
+                            }
+                        }
                     }
-                    if self.downloads.iter().any(|d| d.url == link) {
-                        continue;
+                    if changed_feeds {
+                        let _ = crate::model::save_rss_feeds(&self.rss_feeds);
                     }
-                    if !(crate::model::is_download_url(&link) || crate::model::is_torrent(&link)) {
-                        continue;
-                    }
-                    let name = crate::engine::sanitize_filename(&title);
-                    let mut item = DownloadItem::new(
-                        0,
-                        link,
-                        if name.is_empty() { "rss_download".to_string() } else { name },
-                        self.add_dir.clone(),
-                        self.connections_default,
-                    );
-                    if self.persist_new_item(&mut item) {
-                        let id = item.id;
-                        self.downloads.retain(|d| d.id != id);
-                        self.downloads.push(item);
-                        self.start(id);
-                        added_count += 1;
+                    if added_count > 0 {
+                        self.save_queue();
+                        self.push_log(format!("RSS: queued {added_count} matching item(s)."));
                     }
                 }
-                if changed_feeds {
-                    let _ = crate::model::save_rss_feeds(&self.rss_feeds);
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.rss_rx = None;
                 }
-                if added_count > 0 {
-                    self.save_queue();
-                    self.push_log(format!("RSS: queued {added_count} matching item(s)."));
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
 
@@ -3241,20 +3259,23 @@ impl CraftApp {
                 let _ = tx.send(Vec::new());
                 return;
             };
-            let mut matches = Vec::new();
+            let mut results = Vec::new();
             for feed in feeds {
                 if let Ok(items) = crate::rss::fetch_feed(&client, &feed.url).await {
+                    let newest_guid = items.first().map(|it| it.guid.clone());
+                    let mut matched = Vec::new();
                     for it in items {
                         if feed.last_checked_guid.as_deref() == Some(it.guid.as_str()) {
                             break;
                         }
                         if feed.matches_item(&it) {
-                            matches.push((feed.id.clone(), it.guid, it.title, it.link));
+                            matched.push((it.guid, it.title, it.link));
                         }
                     }
+                    results.push((feed.id.clone(), newest_guid, matched));
                 }
             }
-            let _ = tx.send(matches);
+            let _ = tx.send(results);
         });
     }
 
@@ -3397,9 +3418,7 @@ impl CraftApp {
                         self.max_retries = (n as u32).clamp(1, 100);
                     }
                     if let Some(s) = g("user_agent").and_then(|x| x.as_str()) {
-                        if !s.is_empty() {
-                            self.user_agent = s.to_string();
-                        }
+                        self.user_agent = s.to_string();
                     }
                     if let Some(s) = g("proxy_url").and_then(|x| x.as_str()) {
                         self.proxy_url = s.to_string();
@@ -3470,7 +3489,7 @@ impl CraftApp {
                                     folder: r.get("folder")?.as_str()?.to_string(),
                                 })
                             })
-                            .take(8)
+                            .take(32)
                             .collect();
                         if !rules.is_empty() {
                             self.folder_rules = rules;
@@ -3491,7 +3510,7 @@ impl CraftApp {
                                     limit_kbps: r.get("limit_kbps")?.as_u64()?,
                                 })
                             })
-                            .take(6)
+                            .take(24)
                             .collect();
                         if !wins.is_empty() {
                             self.speed_windows = wins;
@@ -3572,6 +3591,7 @@ impl CraftApp {
                 self.add_file.clear();
                 self.add_checksum.clear();
                 self.add_quality.clear();
+                self.add_conns = self.connections_default;
                 self.clear_add_credentials();
                 self.show_add = true;
             }
@@ -4101,7 +4121,7 @@ impl CraftApp {
 
     /// Probe a URL for size + server filename (used by the Add dialog).
     fn start_probe(&mut self, url: String) {
-        if !is_download_url(&url) {
+        if !(is_download_url(&url) || crate::model::is_local_torrent_file(&url)) {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4109,15 +4129,24 @@ impl CraftApp {
         self.probing = true;
         self.probe_size = None;
         self.probe_name = None;
-        if crate::model::is_torrent(&url) {
+        if crate::model::is_torrent(&url) || crate::model::is_local_torrent_file(&url) {
             let u = url.clone();
             self.rt.spawn(async move {
                 if u.starts_with("magnet:?") {
-                    if let Ok(meta) = crate::torrent::parse_magnet(&u) {
-                        let _ = tx.send((None, Some(meta.name)));
+                    match crate::torrent::parse_magnet(&u) {
+                        Ok(meta) => {
+                            let _ = tx.send((None, Some(meta.name)));
+                        }
+                        Err(_) => {
+                            let _ = tx.send((None, None));
+                        }
                     }
-                } else if let Ok(meta) = crate::torrent::parse_torrent_file(std::path::Path::new(&u)) {
-                    let _ = tx.send((Some(meta.total_length), Some(meta.name)));
+                } else if crate::model::is_local_torrent_file(&u) {
+                    if let Ok(meta) = crate::torrent::parse_torrent_file(std::path::Path::new(&u)) {
+                        let _ = tx.send((Some(meta.total_length), Some(meta.name)));
+                    } else {
+                        let _ = tx.send((None, None));
+                    }
                 } else {
                     let _ = tx.send((None, None));
                 }
@@ -4926,7 +4955,11 @@ impl CraftApp {
         let ua = format!("cx_downloader/{}", crate::model::APP_VERSION);
         self.rt.spawn(async move {
             let res: anyhow::Result<usize> = async {
-                let client = reqwest::Client::builder().user_agent(ua).build()?;
+                let client = reqwest::Client::builder()
+                    .user_agent(ua)
+                    .connect_timeout(std::time::Duration::from_secs(15))
+                    .timeout(std::time::Duration::from_secs(300))
+                    .build()?;
                 let txp = tx.clone();
                 let mut last = -1i32;
                 let zip = crate::selfupdate::download(&client, &asset, move |f| {
@@ -5359,7 +5392,7 @@ impl CraftApp {
         let url = item.url.clone();
         let dest = item.dest_path();
         let conns = item.connections;
-        let opts = EngineOpts {
+        let mut opts = EngineOpts {
             // The global limit is applied live through `global_limit` (see
             // refresh_speed_limit), not frozen into the task at start.
             speed_limit_bps: 0,
@@ -5416,6 +5449,10 @@ impl CraftApp {
                     match crate::debrid::unrestrict_link(&effective_url, &debrid_cfg, &client).await {
                         Ok(res) => {
                             effective_url = res.download_url;
+                            // Never forward original hoster cookies/referer/headers to the Debrid CDN.
+                            opts.cookie.clear();
+                            opts.referer.clear();
+                            opts.captured_headers = crate::engine::CapturedHeaders::default();
                             let clean = crate::engine::sanitize_filename(&res.file_name);
                             if !clean.is_empty() {
                                 if let Some(parent) = effective_dest.parent() {
@@ -5425,7 +5462,7 @@ impl CraftApp {
                                     *g = Some(clean);
                                 }
                             }
-                            if let Some(sz) = res.file_size {
+                            if let Some(sz) = res.file_size.filter(|&sz| sz > 0) {
                                 shared2.total.store(sz, Ordering::SeqCst);
                                 shared2.has_total.store(true, Ordering::SeqCst);
                             }
@@ -5443,7 +5480,8 @@ impl CraftApp {
                 }
             }
 
-            let is_tor = crate::model::is_torrent(&effective_url);
+            let is_tor = crate::model::is_torrent(&effective_url)
+                || crate::model::is_local_torrent_file(&effective_url);
             let r = if is_tor {
                 let dest_dir = effective_dest
                     .parent()
@@ -6126,9 +6164,7 @@ impl CraftApp {
                     // must mean the bytes are actually on disk.
                     // Merged (video+audio) deliveries are exempt: muxing
                     // rewrites the container, so sizes are not comparable.
-                    let landed = std::fs::metadata(d.dest_path())
-                        .map(|m| m.len())
-                        .unwrap_or(0);
+                    let landed = landed_bytes(&d.dest_path());
                     let adaptive = d.pair_url.starts_with("http");
                     // A merge the engine finished (both legs at their servers'
                     // own lengths, file muxed) is done even when the expected
@@ -6590,6 +6626,7 @@ impl CraftApp {
         self.add_referer = referer;
         self.add_cookie = cookie;
         self.add_checksum.clear();
+        self.add_conns = self.connections_default;
         self.add_quality = quality.filter(|s| !s.trim().is_empty()).unwrap_or_default();
         // Browser-measured size rides along: show it without a server-side
         // re-probe (which can 403 off-session on expiring CDN links).
@@ -6836,7 +6873,10 @@ pub(crate) fn install_native_host(browser: &str) -> Result<String, String> {
     let exe = crate::platform::launch_path().map_err(|e| e.to_string())?;
     let bat = base.join("cx_downloader_host.bat");
     let bat_legacy = base.join("download_craft_host.bat");
-    let script_content = format!("@echo off\r\n\"{}\" --native-host %*\r\n", exe.display());
+    let escaped_exe = exe.display().to_string().replace('%', "%%");
+    // Omit `%*` so browser-supplied paths containing `&`, `|`, or `^` cannot be
+    // interpreted as cmd.exe shell operators (`--native-host` reads stdin only).
+    let script_content = format!("@echo off\r\n\"{}\" --native-host\r\n", escaped_exe);
     std::fs::write(&bat, &script_content).map_err(|e| e.to_string())?;
     let _ = std::fs::write(&bat_legacy, &script_content);
 
@@ -7342,10 +7382,22 @@ impl eframe::App for CraftApp {
                 self.start_update_check();
             }
             self.poll_self_update();
+            let mut clear_upd_rx = false;
             if let Some(rx) = self.update_rx.as_ref() {
                 let mut got = None;
-                while let Ok(m) = rx.try_recv() {
-                    got = Some(m);
+                loop {
+                    match rx.try_recv() {
+                        Ok(m) => {
+                            got = Some(m);
+                            clear_upd_rx = true;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            clear_upd_rx = true;
+                            self.update_busy = false;
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    }
                 }
                 if let Some((m, asset, found)) = got {
                     self.update_busy = false;
@@ -7357,6 +7409,9 @@ impl eframe::App for CraftApp {
                     }
                 }
             }
+            if clear_upd_rx {
+                self.update_rx = None;
+            }
             if self.poll_inbox() {
                 // Extension sent something: pop the app up with the prefilled
                 // Add dialog (out of the tray if that's where it lives).
@@ -7365,19 +7420,13 @@ impl eframe::App for CraftApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
-        // Repaint often while a transfer is live so the speed column and the
-        // progress windows move in real time; idle, a few times a second is
-        // plenty (pointer input repaints immediately on its own). Parked in
-        // the tray nobody watches the charts, so a slower tick keeps the
-        // app fully alive (inbox, completions, heartbeat) without burning
-        // frames on an invisible window.
-        // Footprint: every repaint redraws the whole window, so idle it only
-        // wakes once a second (inbox, schedule, completions) and a live list
-        // four times a second - enough for the speed column. Input repaints
-        // at once anyway.
         let tick_ms = if crate::tray::is_parked() {
             if self.tasks.is_empty() { 3000 } else { 1000 }
-        } else if !self.tasks.is_empty() || self.helper_busy {
+        } else if !self.tasks.is_empty()
+            || self.helper_busy
+            || self.selfupd_rx.is_some()
+            || self.update_busy
+        {
             250
         } else {
             2000
@@ -7657,7 +7706,7 @@ impl eframe::App for CraftApp {
                 // grows out of it on hover. The glyph is the concept's arrow
                 // *without* its baseline (the line under it read as a second,
                 // unrelated icon).
-                if self.update_found && !self.update_busy {
+                if (self.update_found && !self.update_busy) || self.update_restart_ready {
                     let rest = egui::Rect::from_min_size(
                         egui::pos2(right - 28.0, cy - 14.0),
                         egui::vec2(28.0, 28.0),
@@ -7674,8 +7723,9 @@ impl eframe::App for CraftApp {
                     } else {
                         0.0
                     };
+                    let chip_text = if self.update_restart_ready { "Restart" } else { "Update" };
                     let label = p.layout_no_wrap(
-                        "Update".to_owned(),
+                        chip_text.to_owned(),
                         crate::fonts::semi(10.5),
                         pl().primary,
                     );
@@ -7689,8 +7739,6 @@ impl eframe::App for CraftApp {
                         p.rect_filled(chip, 14.0, pl().primary.gamma_multiply(0.35 * blink));
                         p.rect_stroke(chip, 14.0, egui::Stroke::new(1.5_f32, pl().primary.gamma_multiply(blink)), egui::StrokeKind::Inside);
                     }
-                    // The whole arrow (head included) from the icon font: the
-                    // hand-drawn strokes lost their head at this size.
                     let ib = egui::Rect::from_min_size(
                         egui::pos2(chip.left() + 7.0, cy - 7.0),
                         egui::Vec2::splat(14.0),
@@ -7706,7 +7754,7 @@ impl eframe::App for CraftApp {
                         p.galley(
                             egui::pos2(ib.right() + 5.0, cy - label.size().y / 2.0),
                             p.layout_no_wrap(
-                                "Update".to_owned(),
+                                chip_text.to_owned(),
                                 crate::fonts::semi(10.5),
                                 pl().primary.gamma_multiply(t),
                             ),
@@ -7714,9 +7762,11 @@ impl eframe::App for CraftApp {
                         );
                     }
                     if self.man.clicked(&chip) {
-                        // The About card carries the details and the
-                        // "Download update" button (never a silent replace).
-                        self.show_about = true;
+                        if self.update_restart_ready {
+                            self.restart_for_update();
+                        } else {
+                            self.show_about = true;
+                        }
                     }
                     live.push(chip);
                     right = chip.left() - 8.0;
@@ -8602,12 +8652,25 @@ impl eframe::App for CraftApp {
             }
             // collect probe result
             let mut got_probe = None;
+            let mut probe_disconnected = false;
             if let Some(rx) = self.probe_rx.as_ref() {
-                while let Ok(r) = rx.try_recv() {
-                    got_probe = Some(r);
+                loop {
+                    match rx.try_recv() {
+                        Ok(r) => got_probe = Some(r),
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            probe_disconnected = true;
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    }
                 }
             }
+            if probe_disconnected {
+                self.probe_rx = None;
+                self.probing = false;
+            }
             if let Some((sz, nm)) = got_probe {
+                self.probe_rx = None;
                 self.probing = false;
                 self.probe_size = sz;
                 if let Some(n) = nm {
@@ -9467,6 +9530,52 @@ impl eframe::App for CraftApp {
                         );
                         self.hits.push((HitKind::ComboAnchor, r));
                     });
+                    if self.finish_open {
+                        ui.add_space(4.0);
+                        egui::Frame::new()
+                            .fill(pl().surface)
+                            .stroke(egui::Stroke::new(1.0_f32, pl().modal_bd))
+                            .corner_radius(6.0)
+                            .inner_margin(egui::Margin::same(4))
+                            .show(ui, |ui| {
+                                ui.set_width(180.0);
+                                let opts: &[(&str, &str)] = if cfg!(target_os = "macos") {
+                                    &[("none", "Do nothing"), ("shutdown", "Shut down"), ("sleep", "Sleep")]
+                                } else {
+                                    &[
+                                        ("none", "Do nothing"),
+                                        ("shutdown", "Shut down"),
+                                        ("sleep", "Sleep"),
+                                        ("hibernate", "Hibernate"),
+                                    ]
+                                };
+                                for &(val, label) in opts {
+                                    let selected = self.finish_action == val
+                                        || (val == "none"
+                                            && !matches!(
+                                                self.finish_action.as_str(),
+                                                "shutdown" | "sleep" | "hibernate"
+                                            ));
+                                    let (ir, _) = ui.allocate_exact_size(
+                                        egui::vec2(172.0, 24.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    if selected {
+                                        ui.painter().rect_filled(ir, 4.0, wash(pl().primary, 40));
+                                    } else if self.man.hover(&ir) {
+                                        ui.painter().rect_filled(ir, 4.0, pl().surface_lt);
+                                    }
+                                    ui.painter().text(
+                                        egui::pos2(ir.min.x + 10.0, ir.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        label,
+                                        egui::FontId::proportional(12.0),
+                                        if selected { pl().primary } else { pl().txt },
+                                    );
+                                    self.hits.push((HitKind::ComboItem(val), ir));
+                                }
+                            });
+                    }
                     ui.separator();
                     let r = mcheck(
                         ui,
@@ -10380,7 +10489,9 @@ impl eframe::App for CraftApp {
                         &self.man,
                         bx,
                         y,
-                        if self.update_busy {
+                        if self.selfupd_rx.is_some() {
+                            "Updating…"
+                        } else if self.update_busy {
                             "Checking for updates…"
                         } else {
                             "Check for updates"
@@ -10546,7 +10657,10 @@ impl CraftApp {
     fn slider_set(&mut self, id: SliderId, v: f64) {
         match id {
             SliderId::AddConns => self.add_conns = (v as usize).clamp(1, 64),
-            SliderId::LimitKB => self.speed_limit_kbps = (v as u64).clamp(50, 250_000),
+            SliderId::LimitKB => {
+                self.speed_limit_kbps = (v as u64).clamp(50, 250_000);
+                self.refresh_speed_limit();
+            }
             SliderId::Timeout => self.timeout_secs = (v as u64).clamp(5, 3600),
             SliderId::Retries => self.max_retries = (v as u32).clamp(1, 100),
             SliderId::DefConns => self.connections_default = (v as usize).clamp(1, 64),
@@ -10851,7 +10965,7 @@ impl CraftApp {
                 self.grab_exts = crate::grabber::preset_exts(PRESETS[self.grab_preset]);
             }
             ButtonId::RuleAdd => {
-                if self.folder_rules.len() < 8 {
+                if self.folder_rules.len() < 32 {
                     self.folder_rules.push(crate::model::FolderRule {
                         exts: String::new(),
                         folder: String::new(),
@@ -10882,7 +10996,7 @@ impl CraftApp {
                 }
             }
             ButtonId::WinAdd => {
-                if self.speed_windows.len() < 6 {
+                if self.speed_windows.len() < 24 {
                     self.speed_windows.push(crate::model::SpeedWindow {
                         start: "02:00".to_string(),
                         end: "06:00".to_string(),
@@ -11055,10 +11169,10 @@ impl CraftApp {
                 crate::platform::open_url("https://github.com/cathaxor");
             }
             ButtonId::AbLicense => {
-                crate::platform::open_url("https://github.com/cathaxor");
+                crate::platform::open_url("https://github.com/cathaxor/cx-downloader/blob/main/LICENSE");
             }
             ButtonId::AbCredits => {
-                crate::platform::open_url("https://github.com/cathaxor");
+                crate::platform::open_url("https://github.com/cathaxor/cx-downloader/blob/main/NOTICE.md");
             }
             ButtonId::AbPrivacy => {
                 self.push_log("CX Downloader: Offline-first architecture. No telemetry or user data is collected.");
@@ -11354,6 +11468,18 @@ impl CraftApp {
                 }
             }
         }
+        // Active slider drag continues here (movement, not clicks).
+        if let Some(cap) = self.slider_cap.take() {
+            if self.man.down_left() {
+                if let Some(p) = self.man.pos() {
+                    let frac = ((p.x - cap.x0) / cap.tw).clamp(0.0, 1.0) as f64;
+                    self.slider_set(cap.id, Self::frac_to_val(frac, cap.min, cap.max, cap.log));
+                }
+                self.slider_cap = Some(cap);
+            } else {
+                self.save_ui_state();
+            }
+        }
         // Modal dialogs block main-UI hits beneath them; popups stay live.
         let modal_open = self.show_add
             || self.show_queues
@@ -11386,6 +11512,7 @@ impl CraftApp {
                     | HitKind::Slider(..)
                     | HitKind::Field(_)
                     | HitKind::ComboAnchor
+                    | HitKind::ComboItem(_)
                     | HitKind::QMove(_, _)
             );
             if modal_open && !dialog_kind && !matches!(kind, HitKind::Tool(ToolId::Settings)) {
@@ -11413,6 +11540,7 @@ impl CraftApp {
                     HitKind::Slider(..) => "slider".to_string(),
                     HitKind::Field(f) => format!("field:{f}"),
                     HitKind::ComboAnchor => "combo".to_string(),
+                    HitKind::ComboItem(_) => "comboitem".to_string(),
                     HitKind::QMove(id, d) => format!("qmove:#{id}:{d}"),
                 };
             }
@@ -11432,6 +11560,7 @@ impl CraftApp {
                                 self.add_file.clear();
                                 self.add_checksum.clear();
                                 self.add_quality.clear();
+                                self.add_conns = self.connections_default;
                                 self.clear_add_credentials();
                                 // A link picked up from the clipboard is
                                 // pre-filled here: the lit Add URL button is
@@ -11663,7 +11792,8 @@ impl CraftApp {
                             CheckId::Tray => self.close_to_tray = !self.close_to_tray,
                             CheckId::Unlimited => {
                                 self.speed_limit_kbps =
-                                    if self.speed_limit_kbps == 0 { 1024 } else { 0 }
+                                    if self.speed_limit_kbps == 0 { 1024 } else { 0 };
+                                self.refresh_speed_limit();
                             }
                             CheckId::SchedOn => {
                                 self.scheduler_enabled = !self.scheduler_enabled
@@ -11710,6 +11840,14 @@ impl CraftApp {
                         self.finish_open = !self.finish_open;
                     }
                 }
+                HitKind::ComboItem(val) => {
+                    if clk {
+                        fired_menu = true;
+                        self.finish_action = val.to_string();
+                        self.finish_open = false;
+                        self.save_ui_state();
+                    }
+                }
             }
         }
         if let Some(cur) = zone_cursor {
@@ -11729,9 +11867,43 @@ impl CraftApp {
         if fired_any && !fired_menu && !fired_ctx {
             self.drop_menu = None;
             self.ctx_menu = None;
+            self.finish_open = false;
         }
         self.man_hover_dbg = hover_dbg;
     }
+}
+
+/// Total landed bytes on disk: for a regular file, its length; for a
+/// directory (multi-file BitTorrent download), the sum of regular files inside.
+fn landed_bytes(path: &std::path::Path) -> u64 {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(ty) = entry.file_type() else { continue };
+            if ty.is_symlink() {
+                continue;
+            }
+            if ty.is_dir() {
+                stack.push(entry.path());
+            } else if ty.is_file() {
+                if let Ok(m) = entry.metadata() {
+                    total = total.saturating_add(m.len());
+                }
+            }
+        }
+    }
+    total
 }
 
 /// Byte counts cannot override a failed audio/duration/checksum validation.

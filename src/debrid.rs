@@ -107,6 +107,48 @@ pub fn is_debrid_host(url: &str) -> bool {
         .any(|h| host == *h || host.ends_with(&format!(".{h}")))
 }
 
+const DEBRID_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+const MAX_DEBRID_JSON: usize = 2 * 1024 * 1024;
+
+/// Scrub any secret API key before surfacing an HTTP/network error to the UI or logs.
+fn redact_secret(err: impl std::fmt::Display, secret: &str) -> String {
+    let mut s = err.to_string();
+    if !secret.is_empty() {
+        s = s.replace(secret, "[REDACTED]");
+        let enc = urlencoding_minimal(secret);
+        if !enc.is_empty() {
+            s = s.replace(&enc, "[REDACTED]");
+        }
+    }
+    if s.len() > 240 {
+        s.truncate(240);
+    }
+    s
+}
+
+async fn read_json_bounded(mut res: reqwest::Response, secret: &str) -> Result<serde_json::Value> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|e| anyhow!("Debrid response error: {}", redact_secret(e, secret)))?
+    {
+        if buf.len().saturating_add(chunk.len()) > MAX_DEBRID_JSON {
+            return Err(anyhow!("Debrid API response exceeded 2 MiB limit"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf).map_err(|e| anyhow!("Invalid Debrid JSON response: {e}"))
+}
+
+fn validate_debrid_download_url(download: &str) -> Result<String> {
+    let t = download.trim();
+    if !(t.starts_with("http://") || t.starts_with("https://")) {
+        return Err(anyhow!("Debrid returned an unsupported download URL scheme"));
+    }
+    Ok(t.to_string())
+}
+
 /// Verifies user API key and returns account status / expiration message.
 pub async fn verify_account(config: &DebridConfig, client: &reqwest::Client) -> Result<String> {
     let key = config.api_key.trim();
@@ -119,30 +161,35 @@ pub async fn verify_account(config: &DebridConfig, client: &reqwest::Client) -> 
             let res = client
                 .get(format!("{}/user", DebridService::RealDebrid.default_api_url()))
                 .bearer_auth(key)
+                .timeout(DEBRID_TIMEOUT)
                 .send()
-                .await?;
+                .await
+                .map_err(|e| anyhow!("Real-Debrid request failed: {}", redact_secret(e, key)))?;
             if !res.status().is_success() {
                 return Err(anyhow!("Real-Debrid auth failed with HTTP {}", res.status()));
             }
-            let v: serde_json::Value = res.json().await?;
+            let v = read_json_bounded(res, key).await?;
             let username = v.get("username").and_then(|x| x.as_str()).unwrap_or("User");
             let ptype = v.get("type").and_then(|x| x.as_str()).unwrap_or("free");
             let exp = v.get("expiration").and_then(|x| x.as_str()).unwrap_or("unknown");
             Ok(format!("Connected: {username} ({ptype}, expires: {exp})"))
         }
         DebridService::AllDebrid => {
+            // Send AllDebrid API key via Authorization Bearer header (never in URL query).
             let res = client
                 .get(format!(
-                    "{}/user?agent=CXDownloader&apikey={}",
-                    DebridService::AllDebrid.default_api_url(),
-                    urlencoding_minimal(key)
+                    "{}/user?agent=CXDownloader",
+                    DebridService::AllDebrid.default_api_url()
                 ))
+                .bearer_auth(key)
+                .timeout(DEBRID_TIMEOUT)
                 .send()
-                .await?;
+                .await
+                .map_err(|e| anyhow!("AllDebrid request failed: {}", redact_secret(e, key)))?;
             if !res.status().is_success() {
                 return Err(anyhow!("AllDebrid auth failed with HTTP {}", res.status()));
             }
-            let v: serde_json::Value = res.json().await?;
+            let v = read_json_bounded(res, key).await?;
             if v.get("status").and_then(|x| x.as_str()) != Some("success") {
                 let err = v.get("error").and_then(|x| x.get("message")).and_then(|m| m.as_str()).unwrap_or("Auth error");
                 return Err(anyhow!("AllDebrid error: {err}"));
@@ -154,17 +201,19 @@ pub async fn verify_account(config: &DebridConfig, client: &reqwest::Client) -> 
         }
         DebridService::Premiumize => {
             let res = client
-                .get(format!(
-                    "{}/account/info?apikey={}",
-                    DebridService::Premiumize.default_api_url(),
-                    urlencoding_minimal(key)
+                .post(format!(
+                    "{}/account/info",
+                    DebridService::Premiumize.default_api_url()
                 ))
+                .form(&[("apikey", key)])
+                .timeout(DEBRID_TIMEOUT)
                 .send()
-                .await?;
+                .await
+                .map_err(|e| anyhow!("Premiumize request failed: {}", redact_secret(e, key)))?;
             if !res.status().is_success() {
                 return Err(anyhow!("Premiumize auth failed with HTTP {}", res.status()));
             }
-            let v: serde_json::Value = res.json().await?;
+            let v = read_json_bounded(res, key).await?;
             let status = v.get("status").and_then(|x| x.as_str()).unwrap_or("unknown");
             let premium_until = v.get("premium_until").and_then(|x| x.as_f64()).unwrap_or(0.0);
             if status != "success" {
@@ -190,22 +239,28 @@ pub async fn unrestrict_link(url: &str, config: &DebridConfig, client: &reqwest:
                 .post(endpoint)
                 .bearer_auth(key)
                 .form(&[("link", url)])
+                .timeout(DEBRID_TIMEOUT)
                 .send()
-                .await?;
+                .await
+                .map_err(|e| anyhow!("Real-Debrid request failed: {}", redact_secret(e, key)))?;
 
             if !res.status().is_success() {
+                let status = res.status();
                 let txt = res.text().await.unwrap_or_default();
-                return Err(anyhow!("Real-Debrid unrestrict failed: {txt}"));
+                let clean: String = txt.chars().take(180).collect();
+                return Err(anyhow!("Real-Debrid unrestrict failed (HTTP {status}): {clean}"));
             }
 
-            let v: serde_json::Value = res.json().await?;
-            let download = v.get("download").and_then(|d| d.as_str()).ok_or_else(|| anyhow!("No download link in response"))?;
+            let v = read_json_bounded(res, key).await?;
+            let download = validate_debrid_download_url(
+                v.get("download").and_then(|d| d.as_str()).ok_or_else(|| anyhow!("No download link in response"))?,
+            )?;
             let filename = v.get("filename").and_then(|f| f.as_str()).unwrap_or("download").to_string();
-            let filesize = v.get("filesize").and_then(|s| s.as_u64());
+            let filesize = v.get("filesize").and_then(|s| s.as_u64()).filter(|&n| n > 0);
 
             Ok(UnrestrictedResult {
                 original_url: url.to_string(),
-                download_url: download.to_string(),
+                download_url: download,
                 file_name: filename,
                 file_size: filesize,
                 service: DebridService::RealDebrid,
@@ -213,28 +268,35 @@ pub async fn unrestrict_link(url: &str, config: &DebridConfig, client: &reqwest:
         }
         DebridService::AllDebrid => {
             let endpoint = format!(
-                "{}/link/unlock?agent=CXDownloader&apikey={}&link={}",
+                "{}/link/unlock?agent=CXDownloader&link={}",
                 DebridService::AllDebrid.default_api_url(),
-                urlencoding_minimal(key),
                 urlencoding_minimal(url)
             );
-            let res = client.get(endpoint).send().await?;
+            let res = client
+                .get(endpoint)
+                .bearer_auth(key)
+                .timeout(DEBRID_TIMEOUT)
+                .send()
+                .await
+                .map_err(|e| anyhow!("AllDebrid request failed: {}", redact_secret(e, key)))?;
             if !res.status().is_success() {
                 return Err(anyhow!("AllDebrid unrestrict request failed: HTTP {}", res.status()));
             }
-            let v: serde_json::Value = res.json().await?;
+            let v = read_json_bounded(res, key).await?;
             if v.get("status").and_then(|x| x.as_str()) != Some("success") {
                 let err = v.get("error").and_then(|x| x.get("message")).and_then(|m| m.as_str()).unwrap_or("Unrestrict failed");
                 return Err(anyhow!("AllDebrid error: {err}"));
             }
             let data = v.get("data").ok_or_else(|| anyhow!("Missing data field in AllDebrid response"))?;
-            let download = data.get("link").and_then(|d| d.as_str()).ok_or_else(|| anyhow!("No link in response"))?;
+            let download = validate_debrid_download_url(
+                data.get("link").and_then(|d| d.as_str()).ok_or_else(|| anyhow!("No link in response"))?,
+            )?;
             let filename = data.get("filename").and_then(|f| f.as_str()).unwrap_or("download").to_string();
-            let filesize = data.get("filesize").and_then(|s| s.as_u64());
+            let filesize = data.get("filesize").and_then(|s| s.as_u64()).filter(|&n| n > 0);
 
             Ok(UnrestrictedResult {
                 original_url: url.to_string(),
-                download_url: download.to_string(),
+                download_url: download,
                 file_name: filename,
                 file_size: filesize,
                 service: DebridService::AllDebrid,
@@ -242,27 +304,33 @@ pub async fn unrestrict_link(url: &str, config: &DebridConfig, client: &reqwest:
         }
         DebridService::Premiumize => {
             let endpoint = format!(
-                "{}/transfer/directdl?apikey={}&src={}",
-                DebridService::Premiumize.default_api_url(),
-                urlencoding_minimal(key),
-                urlencoding_minimal(url)
+                "{}/transfer/directdl",
+                DebridService::Premiumize.default_api_url()
             );
-            let res = client.get(endpoint).send().await?;
+            let res = client
+                .post(endpoint)
+                .form(&[("apikey", key), ("src", url)])
+                .timeout(DEBRID_TIMEOUT)
+                .send()
+                .await
+                .map_err(|e| anyhow!("Premiumize request failed: {}", redact_secret(e, key)))?;
             if !res.status().is_success() {
                 return Err(anyhow!("Premiumize unrestrict request failed: HTTP {}", res.status()));
             }
-            let v: serde_json::Value = res.json().await?;
+            let v = read_json_bounded(res, key).await?;
             if v.get("status").and_then(|x| x.as_str()) != Some("success") {
                 let msg = v.get("message").and_then(|x| x.as_str()).unwrap_or("Premiumize unrestrict error");
                 return Err(anyhow!("Premiumize error: {msg}"));
             }
-            let download = v.get("location").and_then(|l| l.as_str()).ok_or_else(|| anyhow!("No location in response"))?;
+            let download = validate_debrid_download_url(
+                v.get("location").and_then(|l| l.as_str()).ok_or_else(|| anyhow!("No location in response"))?,
+            )?;
             let filename = v.get("filename").and_then(|f| f.as_str()).unwrap_or("download").to_string();
-            let filesize = v.get("filesize").and_then(|s| s.as_u64());
+            let filesize = v.get("filesize").and_then(|s| s.as_u64()).filter(|&n| n > 0);
 
             Ok(UnrestrictedResult {
                 original_url: url.to_string(),
-                download_url: download.to_string(),
+                download_url: download,
                 file_name: filename,
                 file_size: filesize,
                 service: DebridService::Premiumize,

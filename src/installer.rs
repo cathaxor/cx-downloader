@@ -461,10 +461,15 @@ impl InstallerApp {
     }
 
     fn render_error(&mut self, ui: &mut egui::Ui) {
+        let title = if self.is_uninstaller {
+            "Uninstallation Encountered an Error"
+        } else {
+            "Installation Encountered an Error"
+        };
         ui.vertical_centered(|ui| {
             ui.add_space(26.0);
             ui.label(
-                egui::RichText::new("Installation Encountered an Error")
+                egui::RichText::new(title)
                     .size(18.0)
                     .strong()
                     .color(egui::Color32::from_rgb(239, 68, 68)),
@@ -494,12 +499,21 @@ impl InstallerApp {
                 if primary_btn(ui, "Retry", 110.0).clicked() {
                     self.error_message.clear();
                     self.progress = 0.0;
-                    self.install_done.store(false, Ordering::SeqCst);
-                    if let Ok(mut lock) = self.install_error.lock() {
-                        *lock = None;
+                    if self.is_uninstaller {
+                        self.uninstall_done.store(false, Ordering::SeqCst);
+                        if let Ok(mut lock) = self.uninstall_error.lock() {
+                            *lock = None;
+                        }
+                        self.uninstall_started = false;
+                        self.step = Step::Uninstalling;
+                    } else {
+                        self.install_done.store(false, Ordering::SeqCst);
+                        if let Ok(mut lock) = self.install_error.lock() {
+                            *lock = None;
+                        }
+                        self.install_started = false;
+                        self.step = Step::Installing;
                     }
-                    self.install_started = false;
-                    self.step = Step::Installing;
                 }
             });
         });
@@ -727,12 +741,22 @@ async fn installer_download_bytes(
     if !resp.status().is_success() {
         anyhow::bail!("{label}: HTTP {}", resp.status());
     }
+    const MAX_HELPER_BYTES: usize = 256 * 1024 * 1024;
     let total = resp.content_length();
+    if total.is_some_and(|t| t > MAX_HELPER_BYTES as u64) {
+        anyhow::bail!("{label}: payload exceeds safety limit");
+    }
     let mut buf = Vec::with_capacity(total.unwrap_or(0).min(80 * 1024 * 1024) as usize);
     let mut last_emit = std::time::Instant::now()
         .checked_sub(std::time::Duration::from_secs(1))
         .unwrap_or_else(std::time::Instant::now);
-    while let Some(chunk) = resp.chunk().await? {
+    while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(30), resp.chunk())
+        .await
+        .map_err(|_| anyhow::anyhow!("{label}: download timed out"))??
+    {
+        if buf.len().saturating_add(chunk.len()) > MAX_HELPER_BYTES {
+            anyhow::bail!("{label}: payload exceeds safety limit");
+        }
         buf.extend_from_slice(&chunk);
         if last_emit.elapsed() >= std::time::Duration::from_millis(160) {
             last_emit = std::time::Instant::now();
@@ -914,8 +938,11 @@ fn install_media_helpers(
                         for i in 0..archive.len() {
                             if let Ok(mut f) = archive.by_index(i) {
                                 if f.name().ends_with("deno.exe") {
+                                    const MAX_DENO_BYTES: u64 = 256 * 1024 * 1024;
                                     let mut exe_bytes = Vec::new();
-                                    if std::io::Read::read_to_end(&mut f, &mut exe_bytes).is_ok()
+                                    let mut limited = std::io::Read::take(&mut f, MAX_DENO_BYTES + 1);
+                                    if std::io::Read::read_to_end(&mut limited, &mut exe_bytes).is_ok()
+                                        && (exe_bytes.len() as u64) <= MAX_DENO_BYTES
                                         && exe_bytes.starts_with(b"MZ")
                                     {
                                         let _ = safe_replace_file(
@@ -938,8 +965,15 @@ fn install_media_helpers(
 }
 
 fn unpack_zip(bytes: &[u8], target: &Path) -> anyhow::Result<()> {
+    use std::io::Read;
+    const MAX_ENTRIES: usize = 1_000;
+    const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
     let reader = std::io::Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(reader)?;
+    if archive.len() > MAX_ENTRIES {
+        anyhow::bail!("extension archive has too many entries");
+    }
+    let mut total_written = 0u64;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
         let outpath = match file.enclosed_name() {
@@ -954,8 +988,13 @@ fn unpack_zip(bytes: &[u8], target: &Path) -> anyhow::Result<()> {
                     std::fs::create_dir_all(p)?;
                 }
             }
+            let rem = MAX_TOTAL_BYTES.saturating_sub(total_written);
             let mut outfile = std::fs::File::create(&outpath)?;
-            std::io::copy(&mut file, &mut outfile)?;
+            let n = std::io::copy(&mut file.by_ref().take(rem.saturating_add(1)), &mut outfile)?;
+            if n > rem {
+                anyhow::bail!("extension archive exceeds safety size limit");
+            }
+            total_written = total_written.saturating_add(n);
         }
     }
     Ok(())
@@ -1227,20 +1266,34 @@ fn create_windows_shortcut(target_exe: &Path, shortcut_path: &Path) -> anyhow::R
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let t_str = target_exe.to_string_lossy().replace('\'', "''");
-        let w_str = target_exe
-            .parent()
-            .map(|p| p.to_string_lossy().replace('\'', "''"))
-            .unwrap_or_default();
-        let s_str = shortcut_path.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{},0'; $s.Save()",
-            s_str, t_str, w_str, t_str
-        );
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        let work_dir = target_exe.parent().unwrap_or_else(|| Path::new("."));
+        // Pass all paths via environment variables rather than PowerShell string
+        // interpolation so quotes, Unicode smart quotes, `$`, or backticks in user
+        // paths can never break or inject into the script.
+        let script = "$ws = New-Object -ComObject WScript.Shell; \
+            $s = $ws.CreateShortcut($env:CX_LNK_OUT); \
+            $s.TargetPath = $env:CX_LNK_TARGET; \
+            $s.WorkingDirectory = $env:CX_LNK_DIR; \
+            $s.IconLocation = \"$($env:CX_LNK_TARGET),0\"; \
+            $s.Save()";
+        match std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .env("CX_LNK_OUT", shortcut_path)
+            .env("CX_LNK_TARGET", target_exe)
+            .env("CX_LNK_DIR", work_dir)
             .creation_flags(0x0800_0000)
-            .output();
+            .output()
+        {
+            Ok(out) if !out.status.success() => {
+                eprintln!(
+                    "Shortcut creation failed for {}: {}",
+                    shortcut_path.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Err(e) => eprintln!("Failed to invoke PowerShell for shortcut: {e}"),
+            Ok(_) => {}
+        }
     }
     Ok(())
 }
@@ -1390,17 +1443,39 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
 
     if is_safe && target_dir.is_dir() {
         let curr_exe = std::env::current_exe().unwrap_or_default();
-        for f in ["cx-downloader.exe", "README.md", "HOW-TO-USE.txt", "LICENSE"] {
+        for f in [
+            "cx-downloader.exe",
+            "cx-downloader.exe.dcold",
+            "uninstall.exe.dcold",
+            "README.md",
+            "HOW-TO-USE.txt",
+            "LICENSE",
+        ] {
             let p = target_dir.join(f);
             if p != curr_exe && p.is_file() {
                 let _ = std::fs::remove_file(&p);
             }
         }
-        for d in ["browser-extension", "browser-extension-firefox", "bin"] {
+        for d in ["browser-extension", "browser-extension-firefox"] {
             let p = target_dir.join(d);
             if p.is_dir() {
                 let _ = std::fs::remove_dir_all(&p);
             }
+        }
+        // Only delete CX Downloader's own helper files inside `bin/` and remove
+        // `bin/` only when empty (safe if the user installed into a shared dir).
+        let bin_dir = target_dir.join("bin");
+        if bin_dir.is_dir() {
+            for tool in [
+                "yt-dlp.exe",
+                "yt-dlp.exe.dcold",
+                "ffmpeg.exe",
+                "ffprobe.exe",
+                "deno.exe",
+            ] {
+                let _ = std::fs::remove_file(bin_dir.join(tool));
+            }
+            let _ = std::fs::remove_dir(&bin_dir);
         }
         let uninst = target_dir.join("uninstall.exe");
         if uninst != curr_exe && uninst.is_file() {
@@ -1457,7 +1532,9 @@ fn write_native_host_files(base: &Path, installed_exe: &Path) -> anyhow::Result<
     let bat = base.join("cx_downloader_host.bat");
     let bat_legacy = base.join("download_craft_host.bat");
     let escaped_exe = installed_exe.display().to_string().replace('%', "%%");
-    let script_content = format!("@echo off\r\n\"{}\" --native-host %*\r\n", escaped_exe);
+    // Omit `%*` so browser-supplied paths containing `&`, `|`, or `^` cannot be
+    // interpreted as cmd.exe shell operators (`--native-host` reads stdin only).
+    let script_content = format!("@echo off\r\n\"{}\" --native-host\r\n", escaped_exe);
     std::fs::write(&bat, &script_content)?;
     let _ = std::fs::write(&bat_legacy, &script_content);
 

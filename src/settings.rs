@@ -51,6 +51,7 @@ struct Settings {
     save_dir: String,
     category_folders: bool,
     connections_default: usize,
+    max_concurrent: usize,
     speed_limit_kbps: u64,
     user_agent: String,
     proxy_url: String,
@@ -138,6 +139,7 @@ impl Default for Settings {
                 .unwrap_or_else(|| crate::model::default_download_dir().to_string_lossy().into_owned()),
             category_folders: true,
             connections_default: 32,
+            max_concurrent: 8,
             speed_limit_kbps: 0,
             user_agent: String::new(),
             proxy_url: String::new(),
@@ -329,6 +331,9 @@ fn load() -> Settings {
     if let Some(n) = g("connections_default").and_then(|x| x.as_u64()) {
         s.connections_default = (n as usize).clamp(1, 64);
     }
+    if let Some(n) = g("max_concurrent").and_then(|x| x.as_u64()) {
+        s.max_concurrent = (n as usize).clamp(1, 64);
+    }
     if let Some(n) = g("speed_limit_kbps").and_then(|x| x.as_u64()) {
         s.speed_limit_kbps = n;
     }
@@ -385,7 +390,7 @@ fn normalize_types(raw: &str) -> String {
 }
 
 /// Read-modify-write: overlay our keys onto whatever is on disk now.
-fn save(s: &Settings) -> bool {
+fn save(s: &mut Settings) -> bool {
     let _guard=crate::model::fs_lock("ui-settings");
     if !_guard.owned() { return false; }
     let Some(path) = ui_path() else { return false };
@@ -414,6 +419,7 @@ fn save(s: &Settings) -> bool {
     set(obj, "save_dir", s.save_dir.clone().into());
     set(obj, "category_folders", s.category_folders.into());
     set(obj, "connections_default", (s.connections_default as u64).into());
+    set(obj, "max_concurrent", (s.max_concurrent as u64).into());
     set(obj, "speed_limit_kbps", s.speed_limit_kbps.into());
     set(obj, "user_agent", s.user_agent.clone().into());
     set(obj, "proxy_url", s.proxy_url.clone().into());
@@ -464,6 +470,9 @@ fn save(s: &Settings) -> bool {
     if remote_save.pin.trim().is_empty() {
         remote_save.pin = crate::remote::generate_pin();
     }
+    s.remote.port = remote_save.port;
+    s.remote.pin = remote_save.pin.clone();
+    s.remote_port_str = remote_save.port.to_string();
     let _ = crate::model::save_remote_config(&remote_save);
     let _ = crate::model::save_debrid_config(&s.debrid);
     let _ = crate::model::save_rss_feeds(&s.rss_feeds);
@@ -535,10 +544,16 @@ struct SettingsApp {
     open_windows: bool,
     /// Appearance cards (the concept opens both by default).
     open_theme: bool,
+    open_gfx: bool,
+    open_lang: bool,
     open_window: bool,
     /// Browser Integration cards (Chromium family, Firefox) expanded.
     browser_open: [bool; 2],
     open_primary_browser: bool,
+    cached_local_ip: String,
+    cached_primary_browser: crate::browser_ext::PrimaryBrowser,
+    cached_ext_active: bool,
+    last_sys_poll: std::time::Instant,
     /// Native host registered per browser, asked when the pane first opens
     /// (and again after a repair).
     host_status: Option<Vec<(&'static str, bool)>>,
@@ -695,9 +710,15 @@ pub fn run() -> eframe::Result<()> {
         open_complete: false,
         open_windows: false,
         open_theme: true,
+        open_gfx: true,
+        open_lang: true,
         open_window: true,
         browser_open: [true, false],
         open_primary_browser: true,
+        cached_local_ip: crate::remote::get_local_ip(),
+        cached_primary_browser: crate::browser_ext::detect_primary_browser(),
+        cached_ext_active: crate::native_host::is_extension_active(),
+        last_sys_poll: std::time::Instant::now(),
         host_status: None,
         open_updates: true,
         open_version: true,
@@ -894,7 +915,7 @@ impl eframe::App for SettingsApp {
                 );
                 foot_ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
                 if button(&mut foot_ui, "Save", true).clicked() {
-                    let saved=save(&self.s);
+                    let saved = save(&mut self.s);
                     if saved && self.ytdlp_rx.is_none() {self.ytdlp_rx=Some(ytdlp_probe(false));self.ytdlp_busy=true;}
                     self.notice = if saved {
                         "Saved ✓ (the main app picks it up live)".to_string()
@@ -1171,6 +1192,14 @@ fn rule_btn(ui: &mut Ui, glyph: &str, danger: bool) -> Response {
 /// Frameless editor inside a painted box (`.input`): 5 px radius, 1 px border,
 /// accent border while focused.
 fn field(ui: &mut Ui, buf: &mut String, width: Option<f32>, hint: &str) -> Response {
+    field_inner(ui, buf, width, hint, false)
+}
+
+fn password_field(ui: &mut Ui, buf: &mut String, width: Option<f32>, hint: &str) -> Response {
+    field_inner(ui, buf, width, hint, true)
+}
+
+fn field_inner(ui: &mut Ui, buf: &mut String, width: Option<f32>, hint: &str, password: bool) -> Response {
     let t = tok();
     let total = width.unwrap_or_else(|| ui.available_width()).max(60.0);
     let text_w = (total - 20.0).max(20.0);
@@ -1183,6 +1212,7 @@ fn field(ui: &mut Ui, buf: &mut String, width: Option<f32>, hint: &str) -> Respo
             ui.set_width(text_w);
             ui.add(
                 egui::TextEdit::singleline(buf)
+                    .password(password)
                     .frame(false)
                     .margin(egui::Margin::ZERO)
                     .font(reg(11.0))
@@ -1838,8 +1868,19 @@ fn slider_row(ui: &mut Ui, salt: &str, value: &mut f64, min: f64, max: f64) -> b
     }
     p.circle_filled(knob, 7.0, t.accent);
     p.circle_stroke(knob, 7.0, Stroke::new(2.0_f32, t.card));
-    // An editable box, so a big jump needs no dragging.
-    let mut buf = format!("{}", *value as i64);
+    // An editable box, so a big jump needs no dragging. Keep a draft buffer
+    // while focused so multi-digit numbers (e.g. typing "120" when min is 5)
+    // are not clamped mid-entry.
+    let buf_id = ui.id().with(("srowbuf", salt));
+    let mut buf = if changed {
+        let fresh = format!("{}", *value as i64);
+        ui.ctx().data_mut(|d| d.remove::<String>(buf_id));
+        fresh
+    } else {
+        ui.ctx()
+            .data_mut(|d| d.get_temp::<String>(buf_id))
+            .unwrap_or_else(|| format!("{}", *value as i64))
+    };
     let mut box_ui = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("srownum", salt))
@@ -1847,12 +1888,24 @@ fn slider_row(ui: &mut Ui, salt: &str, value: &mut f64, min: f64, max: f64) -> b
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let r = input_box(&mut box_ui, &format!("srownum{salt}"), &mut buf, 52.0, false, true, "");
-    if r.lost_focus() || r.changed() {
+    let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if r.lost_focus() || enter {
         if let Ok(n) = buf.trim().parse::<f64>() {
             let n = n.clamp(min, max);
             if n != *value {
                 *value = n;
                 changed = true;
+            }
+        }
+        ui.ctx().data_mut(|d| d.remove::<String>(buf_id));
+    } else if r.has_focus() {
+        ui.ctx().data_mut(|d| d.insert_temp(buf_id, buf.clone()));
+        if r.changed() {
+            if let Ok(n) = buf.trim().parse::<f64>() {
+                if n >= min && n <= max && n != *value {
+                    *value = n;
+                    changed = true;
+                }
             }
         }
     }
@@ -1979,11 +2032,11 @@ fn window_row(ui: &mut Ui, idx: usize, w: &mut SpeedWindow) -> bool {
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     row.spacing_mut().item_spacing.x = 7.0;
-    input_box(&mut row, "sw_start", &mut w.start, 60.0, true, true, "02:00");
+    input_box(&mut row, &format!("sw_start_{idx}"), &mut w.start, 60.0, true, true, "02:00");
     txt(&mut row, "—", reg(11.0), t.muted);
-    input_box(&mut row, "sw_end", &mut w.end, 60.0, true, true, "06:00");
+    input_box(&mut row, &format!("sw_end_{idx}"), &mut w.end, 60.0, true, true, "06:00");
     let mut cap = w.limit_kbps.to_string();
-    input_box(&mut row, "sw_cap", &mut cap, 52.0, false, true, "0");
+    input_box(&mut row, &format!("sw_cap_{idx}"), &mut cap, 52.0, false, true, "0");
     if let Ok(n) = cap.trim().parse::<u64>() {
         w.limit_kbps = n;
     }
@@ -2017,9 +2070,7 @@ fn rail_item(ui: &mut Ui, glyph: &str, label: &str, active: bool) -> bool {
     } else if resp.hovered() {
         p.rect_filled(rect, 5.0, t.hover);
     }
-    let col = if active {
-        t.text
-    } else if resp.hovered() {
+    let col = if active || resp.hovered() {
         t.text
     } else {
         t.text2
@@ -2631,7 +2682,7 @@ impl SettingsApp {
         }
 
         // ---- Graphics & Compatibility (works on all PCs, with or without a GPU) ----
-        let mut open_gfx = true;
+        let mut open_gfx = self.open_gfx;
         let mut sw_mode = self.s.render_mode.eq_ignore_ascii_case("software");
         card(
             ui,
@@ -2648,10 +2699,11 @@ impl SettingsApp {
                 );
             },
         );
+        self.open_gfx = open_gfx;
         self.s.render_mode = if sw_mode { "software".to_string() } else { "auto".to_string() };
 
         // ---- Language: one lang/<code>.json per language ----
-        let mut open_lang = true;
+        let mut open_lang = self.open_lang;
         let langs = crate::i18n::available();
         let lang = &mut self.s.language;
         card(ui, "Language", None, &mut open_lang, |ui| {
@@ -2666,6 +2718,7 @@ impl SettingsApp {
             ui.add_space(4.0);
             hint(ui, "Takes effect the next time CX Downloader starts. To add a language, put <code>.json in the lang folder next to the program; missing texts are listed in lang/<code>.missing.json in the settings folder.");
         });
+        self.open_lang = open_lang;
 
         // ---- Window & Startup behaviour ----
         #[cfg(windows)]
@@ -2675,6 +2728,7 @@ impl SettingsApp {
             let mut startup = self.s.start_with_windows;
             let mut open_window = self.open_window;
             let is_reg = crate::autostart::is_registered();
+            let mut save_startup_now = false;
             card(ui, "Startup & Window", None, &mut open_window, |ui| {
                 let was_startup = startup;
                 switch_row(
@@ -2692,7 +2746,7 @@ impl SettingsApp {
                             } else {
                                 "Auto-start unregistered from Windows Registry (HKCU Run) ✓".to_string()
                             };
-                            let _ = save(&self.s);
+                            save_startup_now = true;
                         }
                         Err(e) => {
                             self.startup_msg = format!("Failed to update autostart: {e}");
@@ -2726,6 +2780,9 @@ impl SettingsApp {
             self.open_window = open_window;
             self.s.close_to_tray = tray;
             self.s.start_with_windows = startup;
+            if save_startup_now {
+                let _ = save(&mut self.s);
+            }
         }
     }
 
@@ -2804,6 +2861,17 @@ impl SettingsApp {
             let mut conn = s.connections_default as f64;
             if slider_row(&mut c, "connections", &mut conn, 1.0, 64.0) {
                 s.connections_default = conn.round() as usize;
+            }
+            let mut c = field_row(
+                ui,
+                "max_concurrent",
+                "Simultaneous downloads",
+                None,
+                Some("Max active queue items running at once (1–64)"),
+            );
+            let mut conc = s.max_concurrent as f64;
+            if slider_row(&mut c, "max_concurrent", &mut conc, 1.0, 64.0) {
+                s.max_concurrent = conc.round() as usize;
             }
             let mut c = field_row(
                 ui,
@@ -2906,7 +2974,7 @@ impl SettingsApp {
                     for (kind, key) in [("ZIP", "zip"), ("RAR", "rar"), ("7z", "7z")] {
                         let had = s.extract_types.split_whitespace().any(|k| k.eq_ignore_ascii_case(key));
                         let mut on = had;
-                        checkbox(ui, &mut on, kind, 14.0, 11.5, true);
+                        checkbox(ui, &mut on, kind, 14.0, 11.5, false);
                         if on != had {
                             let kinds: Vec<&str> = ["zip", "rar", "7z"]
                                 .into_iter()
@@ -3575,6 +3643,8 @@ impl SettingsApp {
                             Some(f) => {
                                 let from = if f.managed {
                                     "App's own copy"
+                                } else if source == "custom" && f.path.is_some() {
+                                    "Custom ffmpeg"
                                 } else if f.path.is_some() {
                                     "ffmpeg on PATH"
                                 } else {
@@ -3603,10 +3673,9 @@ impl SettingsApp {
                         }
                         ui.add_space(13.0);
 
-                        ui.add_enabled_ui(!self.ytdlp_busy,|ui| {
+                        let ff_busy = busy || self.all_helpers_busy || self.ffmpeg_installing;
+                        ui.add_enabled_ui(!ff_busy,|ui| {
                             ui.horizontal_wrapped(|ui| {
-                                // Same gaps as the action row below (these
-                                // buttons were drawn touching each other).
                                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                                 if crate::helpers::install_supported() && button(ui,"Download tools",true).clicked(){install=true;}
                                 if button(ui,"Choose FFmpeg…",false).clicked(){custom_pick=pick_tool("FFmpeg");}
@@ -3614,8 +3683,7 @@ impl SettingsApp {
                                 if !self.s.ffmpeg_custom_path.is_empty() && button(ui,"Use automatic detection",false).clicked(){clear_custom=true;}
                             });
                         });
-                        if self.ytdlp_busy {ui.add(egui::Spinner::new().size(14.0));}
-                        if !self.ytdlp_msg.is_empty(){wrapped(ui,&self.ytdlp_msg,reg(10.0),t.accent);}
+                        if self.ffmpeg_installing {ui.add(egui::Spinner::new().size(14.0));}
                         if let Some(info)=&ff { if info.path.is_some() && info.probe_path.is_none(){wrapped(ui,if cfg!(windows){"ffprobe is missing. Install it next to FFmpeg."}else{"ffprobe is missing. Download tools installs the matching pair."},reg(10.0),pl().warning);} }
                         if cfg!(target_os="macos"){hint(ui,"System alternative: brew install ffmpeg. Homebrew locations are detected automatically.");}
                         #[cfg(target_os="linux")]
@@ -3623,7 +3691,7 @@ impl SettingsApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.add_enabled_ui(!busy, |ui| {
+                            ui.add_enabled_ui(!ff_busy, |ui| {
                                 if btn_icon(ui, "\u{e5d5}", "Re-download", true).clicked() {
                                     redownload = true;
                                 }
@@ -3634,7 +3702,7 @@ impl SettingsApp {
                                     crate::app::open_path(&dir, false);
                                 }
                             }
-                            if busy {
+                            if ff_busy {
                                 ui.add(egui::Spinner::new().size(14.0));
                             }
                             ui.with_layout(
@@ -3804,8 +3872,14 @@ impl SettingsApp {
             );
         }
 
-        let primary = crate::browser_ext::detect_primary_browser();
-        let ext_active = crate::native_host::is_extension_active();
+        if self.last_sys_poll.elapsed() >= std::time::Duration::from_secs(2) {
+            self.cached_primary_browser = crate::browser_ext::detect_primary_browser();
+            self.cached_ext_active = crate::native_host::is_extension_active();
+            self.cached_local_ip = crate::remote::get_local_ip();
+            self.last_sys_poll = std::time::Instant::now();
+        }
+        let primary = self.cached_primary_browser;
+        let ext_active = self.cached_ext_active;
         let mut launch_primary = false;
         card(
             ui,
@@ -3917,7 +3991,7 @@ impl SettingsApp {
             .iter()
             .filter(|(k, _)| status.iter().any(|(b, ok)| b == k && *ok))
             .count();
-        let ext_active = crate::native_host::is_extension_active();
+        let ext_active = self.cached_ext_active;
         let open = self.browser_open[idx];
         let (glyph, brand, name) = if firefox {
             ("\u{e80b}", Color32::from_rgb(0xff, 0x8a, 0x3d), "Firefox")
@@ -4186,8 +4260,13 @@ impl SettingsApp {
             .parse::<u16>()
             .unwrap_or(8765)
             .clamp(1024, 65535);
+        if self.last_sys_poll.elapsed() >= std::time::Duration::from_secs(2) {
+            self.cached_local_ip = crate::remote::get_local_ip();
+            self.cached_ext_active = crate::native_host::is_extension_active();
+            self.last_sys_poll = std::time::Instant::now();
+        }
         let dash_host = if self.s.remote.lan_access {
-            crate::remote::get_local_ip()
+            self.cached_local_ip.clone()
         } else {
             "127.0.0.1".to_string()
         };
@@ -4282,7 +4361,7 @@ impl SettingsApp {
                 None,
                 Some("Encrypted locally (DPAPI on Windows). Never sent anywhere except your chosen Debrid API."),
             );
-            field(&mut key_row, &mut self.s.debrid.api_key, None, "Paste your Debrid API token");
+            password_field(&mut key_row, &mut self.s.debrid.api_key, None, "Paste your Debrid API token");
 
             ui.horizontal(|ui| {
                 if button(

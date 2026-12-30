@@ -160,11 +160,19 @@
           if (timeline) {
             let t = 0;
             let n = start;
-            for (const s of kids(timeline, "S")) {
+            const sNodes = kids(timeline, "S");
+            for (let si = 0; si < sNodes.length; si++) {
+              const s = sNodes[si];
               if (s.getAttribute("t") != null) t = Number(s.getAttribute("t"));
               const d = Number(s.getAttribute("d")) || 0;
-              const repeat = Number(s.getAttribute("r") || "0");
-              for (let k = 0; k <= (repeat < 0 ? 0 : repeat); k++) {
+              let repeat = Number(s.getAttribute("r") || "0");
+              if (repeat < 0 && d > 0) {
+                const nextS = sNodes[si + 1];
+                const nextT = nextS && nextS.getAttribute("t") != null ? Number(nextS.getAttribute("t")) : null;
+                const endT = nextT != null ? nextT : (duration > 0 ? duration * timescale : t + d);
+                repeat = Math.max(0, Math.min(5000, Math.ceil((endT - t) / d) - 1));
+              }
+              for (let k = 0; k <= Math.max(0, Math.min(5000, repeat)); k++) {
                 r.segments.push(abs(num(fill(media), n, t), repBase));
                 t += d;
                 n++;

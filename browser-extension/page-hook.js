@@ -49,9 +49,9 @@
   const FB = /(^|\.)facebook\.com$/i.test(location.hostname);
   const FB_MAX = 8 * 1024 * 1024;
   function scanFacebook(text) {
-    if (text.length > FB_MAX) return;
+    if (!SAFE_ORIGIN || text.length > FB_MAX) return;
     if (text.indexOf("all_video_dash_prefetch_representations") < 0 && text.indexOf('"progressive_urls"') < 0) return;
-    try { window.postMessage({ __dc: "fb-json", text }, location.origin); } catch (e) {}
+    try { window.postMessage({ __dc: "fb-json", text }, SAFE_ORIGIN); } catch (e) {}
   }
   function scanText(text) {
     if (typeof text !== "string" || !text) return;
@@ -114,7 +114,9 @@
           this.addEventListener("load", function () {
             try {
               const ct = this.getResponseHeader("content-type") || "";
-              if (SKIP.test(ct)) return;
+              if ((ct && !READABLE.test(ct)) || SKIP.test(ct)) return;
+              const cl = Number(this.getResponseHeader("content-length") || 0);
+              if (cl > (FB ? FB_MAX : MAX_BODY)) return;
               if (this.responseType === "" || this.responseType === "text") scanText(this.responseText);
               else if (this.responseType === "json" && this.response) scanText(JSON.stringify(this.response));
             } catch (e) { /* opaque or binary response */ }

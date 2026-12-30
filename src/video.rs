@@ -68,61 +68,79 @@ pub fn format_duration(secs: u64) -> String {
     }
 }
 
+/// Exact domain/subdomain match helper (prevents `"x.com"` from matching `"dropbox.com"`).
+fn host_is(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
 /// Returns true if the URL points to a known video/audio platform or streaming media site.
 /// Note: yt-dlp itself supports 1,800+ sites, and the Video Downloader modal accepts ANY
 /// `http://` or `https://` URL without restriction.
 pub fn is_video_url(url: &str) -> bool {
-    let t = url.trim();
-    if !(t.starts_with("http://") || t.starts_with("https://")) {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
         return false;
     }
-    let low = t.to_ascii_lowercase();
-    low.contains("youtube.com")
-        || low.contains("youtu.be")
-        || low.contains("instagram.com")
-        || low.contains("cdninstagram.com")
-        || low.contains("tiktok.com")
-        || low.contains("twitter.com")
-        || low.contains("x.com")
-        || low.contains("vimeo.com")
-        || low.contains("facebook.com/reel")
-        || low.contains("facebook.com/watch")
-        || low.contains("facebook.com/videos")
-        || low.contains("facebook.com/share/")
-        || low.contains("fb.watch")
-        || low.contains("dailymotion.com")
-        || low.contains("dai.ly")
-        || low.contains("bilibili.com")
-        || low.contains("bilibili.tv")
-        || low.contains("reddit.com")
-        || low.contains("v.redd.it")
-        || low.contains("twitch.tv")
-        || low.contains("soundcloud.com")
-        || low.contains("bandcamp.com")
-        || low.contains("pinterest.com")
-        || low.contains("pin.it")
-        || low.contains("threads.net")
-        || low.contains("rumble.com")
-        || low.contains("odysee.com")
-        || low.contains("streamable.com")
-        || low.contains("kick.com")
-        || low.contains("vk.com")
-        || low.contains("ok.ru")
-        || low.contains("rutube.ru")
-        || low.contains("mixcloud.com")
-        || low.contains("weibo.com")
-        || low.contains("patreon.com")
-        || low.contains("loom.com")
-        || low.contains("wistia.")
-        || low.contains("bitchute.com")
-        || low.contains("ted.com")
-        || low.contains("nicovideo.jp")
-        || low.contains("douyin.com")
-        || low.contains("medal.tv")
-        || low.contains("snapchat.com")
-        || low.contains("crunchyroll.com")
-        || low.contains(".m3u8")
-        || low.contains(".mpd")
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = parsed.path().to_ascii_lowercase();
+    if path.ends_with(".m3u8") || path.ends_with(".mpd") {
+        return true;
+    }
+    if host_is(&host, "facebook.com") || host_is(&host, "fb.com") {
+        return path.contains("/reel")
+            || path.contains("/watch")
+            || path.contains("/videos")
+            || path.starts_with("/share/r/")
+            || path.starts_with("/share/v/");
+    }
+    [
+        "youtube.com",
+        "youtu.be",
+        "instagram.com",
+        "cdninstagram.com",
+        "tiktok.com",
+        "twitter.com",
+        "x.com",
+        "vimeo.com",
+        "fb.watch",
+        "dailymotion.com",
+        "dai.ly",
+        "bilibili.com",
+        "bilibili.tv",
+        "reddit.com",
+        "v.redd.it",
+        "twitch.tv",
+        "soundcloud.com",
+        "bandcamp.com",
+        "pinterest.com",
+        "pin.it",
+        "threads.net",
+        "rumble.com",
+        "odysee.com",
+        "streamable.com",
+        "kick.com",
+        "vk.com",
+        "vkvideo.ru",
+        "ok.ru",
+        "rutube.ru",
+        "mixcloud.com",
+        "weibo.com",
+        "patreon.com",
+        "loom.com",
+        "wistia.com",
+        "wistia.net",
+        "bitchute.com",
+        "ted.com",
+        "nicovideo.jp",
+        "douyin.com",
+        "medal.tv",
+        "snapchat.com",
+        "crunchyroll.com",
+    ]
+    .iter()
+    .any(|d| host_is(&host, d))
 }
 
 /// Checks if a URL specifically targets Instagram.
@@ -162,6 +180,10 @@ pub async fn analyze_video_with_progress<F>(
 where
     F: Fn(String) + Send + Sync + 'static,
 {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(anyhow!("Video URL must start with http:// or https://"));
+    }
     let on_status = std::sync::Arc::new(on_status);
     let client = opts.build_client()?;
     let cb1 = std::sync::Arc::clone(&on_status);
@@ -208,7 +230,7 @@ where
         cmd.arg("--proxy").arg(p);
     }
 
-    cmd.arg(url).stdin(std::process::Stdio::null());
+    cmd.arg("--").arg(url).stdin(std::process::Stdio::null());
 
     let out = tokio::time::timeout(std::time::Duration::from_secs(180), cmd.output())
         .await
@@ -299,7 +321,7 @@ pub fn parse_ytdlp_json(url: &str, v: &serde_json::Value) -> Result<VideoMetadat
                     let sz = fmt
                         .get("filesize")
                         .or_else(|| fmt.get("filesize_approx"))
-                        .and_then(|s| s.as_u64())
+                        .and_then(|s| s.as_u64().or_else(|| s.as_f64().filter(|f| f.is_finite() && *f > 0.0).map(|f| f as u64)))
                         .unwrap_or(0);
                     if sz > 0 {
                         let cur = height_sizes.entry(h).or_insert(0);
@@ -442,19 +464,41 @@ pub fn parse_ytdlp_json(url: &str, v: &serde_json::Value) -> Result<VideoMetadat
 }
 
 /// Fetches and decodes thumbnail image bytes into RGBA8 format for egui rendering.
+/// Bounded to 5 MiB download and 4096×4096 dimensions to block decompression bombs.
 pub async fn fetch_thumbnail_rgba(url: &str) -> Result<(Vec<u8>, u32, u32)> {
-    if !url.starts_with("http") {
+    const MAX_THUMB_BYTES: usize = 5 * 1024 * 1024;
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(anyhow!("Invalid thumbnail URL"));
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()?;
-    let resp = client.get(url).send().await?;
+    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
+    let proxy = crate::model::ui_pref_str("proxy_url", "");
+    if !proxy.trim().is_empty() {
+        if let Ok(p) = reqwest::Proxy::all(proxy.trim()) {
+            b = b.proxy(p);
+        }
+    }
+    let client = b.build()?;
+    let mut resp = client.get(url).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow!("HTTP error {}", resp.status()));
     }
-    let bytes = resp.bytes().await?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_THUMB_BYTES {
+            return Err(anyhow!("Thumbnail exceeds 5 MiB limit"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|e| anyhow!("Failed to read thumbnail format: {e}"))?;
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|e| anyhow!("Failed to read thumbnail dimensions: {e}"))?;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return Err(anyhow!("Thumbnail dimensions out of bounds ({w}x{h})"));
+    }
     let img = image::load_from_memory(&bytes)
         .map_err(|e| anyhow!("Failed to decode thumbnail image: {e}"))?;
     let rgba = img.to_rgba8();

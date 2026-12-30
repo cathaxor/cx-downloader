@@ -119,7 +119,7 @@ pub(crate) fn load_prefs() -> UiPrefs {
                     folder: r.get("folder")?.as_str()?.to_string(),
                 })
             })
-            .take(8)
+            .take(32)
             .collect();
         if !rules.is_empty() {
             p.folder_rules = rules;
@@ -132,6 +132,10 @@ pub(crate) fn load_prefs() -> UiPrefs {
 }
 
 fn save_remember_category(value: bool) {
+    let _guard = crate::model::fs_lock("ui-settings");
+    if !_guard.owned() {
+        return;
+    }
     let Some(path) = ui_path() else { return };
     let mut v: serde_json::Value = std::fs::read_to_string(&path)
         .ok()
@@ -767,12 +771,16 @@ pub fn run() -> eframe::Result<()> {
         _ => String::new(),
     };
 
-    let rt = std::sync::Arc::new(
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime"),
-    );
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => std::sync::Arc::new(rt),
+        Err(e) => {
+            eprintln!("confirm dialog: failed to create async runtime: {e}");
+            return Ok(());
+        }
+    };
     let start_name = crate::model::apply_rename_template(&prefs.rename_template, &engine::sanitize_filename(&filename), url.trim());
     let mut app = ConfirmApp {
         auto_name: (!named_by_caller).then(|| start_name.clone()),

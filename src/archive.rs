@@ -323,7 +323,12 @@ fn sevenz_extract(path: &Path, b: &mut Budget) -> Result<(), Error> {
         e => Error::Broken(e.to_string()),
     };
     let mut reader = ArchiveReader::open(path, Password::empty()).map_err(map)?;
-    let total: u64 = reader.archive().files.iter().map(|f| f.size).sum();
+    let total: u64 = reader
+        .archive()
+        .files
+        .iter()
+        .try_fold(0u64, |acc, f| acc.checked_add(f.size))
+        .ok_or_else(|| Error::Limit("archive declares overflowing uncompressed size".into()))?;
     b.declared(total)?;
     let mut failure: Option<Error> = None;
     let res = reader.for_each_entries(|entry, data| {
@@ -341,9 +346,20 @@ fn sevenz_extract(path: &Path, b: &mut Budget) -> Result<(), Error> {
             }
             match b.target(&entry.name)? {
                 Some(target) => b.write(&target, data),
-                // Skipped entries still have to be read through: in a solid
-                // archive the next file's bytes come after them.
-                None => std::io::copy(data, &mut std::io::sink()).map(|_| ()).map_err(|e| Error::Broken(e.to_string())),
+                // Skipped entries still have to be read through in solid archives,
+                // capped by remaining MAX_TOTAL budget to defeat 7z decompression bombs.
+                None => {
+                    use std::io::Read;
+                    let rem = MAX_TOTAL.saturating_sub(b.out.bytes);
+                    let mut limited = data.take(rem.saturating_add(1));
+                    let n = std::io::copy(&mut limited, &mut std::io::sink())
+                        .map_err(|e| Error::Broken(e.to_string()))?;
+                    if n > rem {
+                        return Err(Error::Limit("archive exceeds maximum extraction size".into()));
+                    }
+                    b.out.bytes = b.out.bytes.saturating_add(n);
+                    Ok(())
+                }
             }
         })();
         match step {
@@ -394,7 +410,23 @@ fn rar_extract(path: &Path, b: &mut Budget) -> Result<(), Error> {
                         let _ = std::fs::remove_file(&target);
                         broken(e)
                     })?;
-                    b.out.bytes += std::fs::metadata(&target).map(|m| m.len()).unwrap_or(size);
+                    // Refuse symlinks produced by crafted RAR entries and enforce real on-disk byte budget.
+                    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+                        if meta.file_type().is_symlink() {
+                            let _ = std::fs::remove_file(&target);
+                            b.out.refused += 1;
+                            arc = next;
+                            continue;
+                        }
+                        let real_len = meta.len();
+                        b.out.bytes = b.out.bytes.saturating_add(real_len);
+                        if b.out.bytes > MAX_TOTAL {
+                            let _ = std::fs::remove_file(&target);
+                            return Err(Error::Limit("archive exceeds maximum extraction size".into()));
+                        }
+                    } else {
+                        b.out.bytes = b.out.bytes.saturating_add(size);
+                    }
                     b.out.files += 1;
                     next
                 }

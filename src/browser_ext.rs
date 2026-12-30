@@ -159,16 +159,19 @@ pub fn launch_primary_browser_extension_install(
     }
 
     let ext_page = browser.extensions_page_url();
+    let mut browser_opened = false;
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         if let Some(exe) = find_browser_exe(browser) {
-            let _ = std::process::Command::new(exe).arg(ext_page).spawn();
+            browser_opened = std::process::Command::new(exe).arg(ext_page).spawn().is_ok();
         }
         if ext_dir.is_dir() {
-            // Open parent with folder selected so the user can immediately drag the
-            // `browser-extension` folder straight onto Chrome/Edge/Brave Extensions!
+            // Pass `/select,"<path>"` via `raw_arg` so paths with spaces
+            // (e.g. `CX Downloader`) select the exact folder in File Explorer.
+            let safe_dir = ext_dir.display().to_string().replace('"', "");
             let _ = std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{}", ext_dir.display()))
+                .raw_arg(format!("/select,\"{safe_dir}\""))
                 .spawn();
         }
     }
@@ -182,13 +185,25 @@ pub fn launch_primary_browser_extension_install(
     }
 
     if browser.is_firefox() {
+        if browser_opened {
+            Ok(format!(
+                "Opened {} ({ext_page}) & copied path — click Load Temporary Add-on and paste (Ctrl+V).",
+                browser.label()
+            ))
+        } else {
+            Ok(format!(
+                "Copied extension folder path & opened File Explorer — open {ext_page} in {}, click Load Temporary Add-on and paste (Ctrl+V).",
+                browser.label()
+            ))
+        }
+    } else if browser_opened {
         Ok(format!(
-            "Opened {} ({ext_page}) & copied path — click Load Temporary Add-on and paste (Ctrl+V).",
+            "Opened {} ({ext_page}) & selected extension folder — turn on Developer mode, then drag the folder in (or Load unpacked → Ctrl+V).",
             browser.label()
         ))
     } else {
         Ok(format!(
-            "Opened {} ({ext_page}) & selected extension folder — turn on Developer mode, then drag the folder in (or Load unpacked → Ctrl+V).",
+            "Copied extension folder path & selected it in File Explorer — open {ext_page} in {}, turn on Developer mode, then drag the folder in (or Load unpacked → Ctrl+V).",
             browser.label()
         ))
     }

@@ -29,10 +29,17 @@ pub struct RssFeed {
 
 impl RssFeed {
     pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
         let u = url.into();
         let n = name.into();
+        let uniq = format!(
+            "{u}|{n}|{}|{}",
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        );
         Self {
-            id: format!("{:x}", fnv1a_hash(&u)),
+            id: format!("{:x}", fnv1a_hash(&uniq)),
             name: n,
             url: u,
             enabled: true,
@@ -144,11 +151,13 @@ fn extract_xml_blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
     blocks
 }
 
-/// Fetches and parses an RSS feed from a remote URL.
+/// Fetches and parses an RSS feed from a remote URL (capped at 10 MiB with timeout).
 pub async fn fetch_feed(client: &reqwest::Client, url: &str) -> Result<Vec<RssItem>> {
-    let res = client
+    const MAX_FEED_BYTES: usize = 10 * 1024 * 1024;
+    let mut res = client
         .get(url)
         .header("User-Agent", "CXDownloader/1.0 RSS-Feed-Reader")
+        .timeout(std::time::Duration::from_secs(30))
         .send()
         .await?;
 
@@ -156,7 +165,14 @@ pub async fn fetch_feed(client: &reqwest::Client, url: &str) -> Result<Vec<RssIt
         return Err(anyhow!("Failed to fetch RSS feed: HTTP {}", res.status()));
     }
 
-    let xml = res.text().await?;
+    let mut raw = Vec::new();
+    while let Some(chunk) = res.chunk().await? {
+        if raw.len().saturating_add(chunk.len()) > MAX_FEED_BYTES {
+            return Err(anyhow!("RSS feed exceeded 10 MiB size limit"));
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let xml = String::from_utf8_lossy(&raw);
     let items = parse_rss_items(&xml);
     Ok(items)
 }
@@ -181,23 +197,30 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
         search = after;
     };
     let end = body_start.find(&close)?;
-    let mut content = body_start[..end].trim().to_string();
+    let content = body_start[..end].trim();
 
-    // Strip CDATA wrapper if present
+    // CDATA payloads are literal text and must NOT be XML-entity-unescaped.
     if content.starts_with("<![CDATA[") && content.ends_with("]]>") {
-        content = content[9..content.len() - 3].trim().to_string();
+        return Some(content[9..content.len() - 3].trim().to_string());
     }
 
-    Some(unescape_xml_entities(&content))
+    Some(unescape_xml_entities(content))
 }
 
 fn extract_attr(tag: &str, attr_name: &str) -> Option<String> {
     for quote in ['"', '\''] {
         let pat = format!("{attr_name}={quote}");
-        if let Some(pos) = tag.find(&pat) {
-            let start = pos + pat.len();
-            if let Some(end) = tag[start..].find(quote) {
-                return Some(unescape_xml_entities(&tag[start..start + end]));
+        let mut from = 0;
+        while let Some(rel) = tag[from..].find(&pat) {
+            let pos = from + rel;
+            from = pos + pat.len();
+            // Enforce attribute-name boundary (`data-url=` must not match `url=`).
+            let prev = tag[..pos].chars().next_back();
+            if prev.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':') {
+                continue;
+            }
+            if let Some(end) = tag[from..].find(quote) {
+                return Some(unescape_xml_entities(&tag[from..from + end]));
             }
         }
     }
@@ -205,10 +228,26 @@ fn extract_attr(tag: &str, attr_name: &str) -> Option<String> {
 }
 
 fn extract_enclosure_url(xml: &str) -> Option<String> {
-    let enc = xml.find("<enclosure")?;
-    let after = &xml[enc..];
-    let close = after.find('>')?;
-    extract_attr(&after[..close], "url")
+    let mut rest = xml;
+    let mut fallback: Option<String> = None;
+    while let Some(enc) = rest.find("<enclosure") {
+        let after = &rest[enc..];
+        let Some(close) = after.find('>') else { break };
+        let tag = &after[..close];
+        if let Some(url) = extract_attr(tag, "url") {
+            let mime = extract_attr(tag, "type").unwrap_or_default().to_ascii_lowercase();
+            let low = url.to_ascii_lowercase();
+            // Prefer torrent/magnet/downloadable enclosures over image thumbnails.
+            if mime.contains("bittorrent") || low.starts_with("magnet:") || low.ends_with(".torrent") {
+                return Some(url);
+            }
+            if !mime.starts_with("image/") && fallback.is_none() {
+                fallback = Some(url);
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    fallback
 }
 
 fn extract_atom_link_href(xml: &str) -> Option<String> {
@@ -233,11 +272,36 @@ fn extract_atom_link_href(xml: &str) -> Option<String> {
 }
 
 fn unescape_xml_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
+    // Decode named & numeric entities without double-unescaping `&amp;lt;` -> `<`.
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp + 1..];
+        if let Some(semi) = rest.find(';').filter(|&i| i <= 10) {
+            let ent = &rest[..semi];
+            let decoded = match ent {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
+                }
+                _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &rest[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+    }
+    out.push_str(rest);
+    out
 }
 
 fn fnv1a_hash(text: &str) -> u64 {

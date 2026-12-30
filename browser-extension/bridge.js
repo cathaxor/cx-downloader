@@ -309,7 +309,23 @@ var DCBridge = (() => {
       const flush = async (last) => {
         let bin = "";
         for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
-        const res = await chrome.runtime.sendMessage({ type: "pageFetchChunk", id, chunk: btoa(bin), done: last });
+        const rt = (typeof browser !== "undefined" && browser.runtime && browser.runtime.sendMessage)
+          ? browser.runtime
+          : chrome.runtime;
+        const res = await new Promise((resolve, reject) => {
+          try {
+            const p = rt.sendMessage({ type: "pageFetchChunk", id, chunk: btoa(bin), done: last }, (r) => {
+              if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
+              } else {
+                resolve(r);
+              }
+            });
+            if (p && typeof p.then === "function") p.then(resolve, reject);
+          } catch (err) {
+            reject(err);
+          }
+        });
         buf = new Uint8Array(0);
         if (!res || !res.ok) throw new Error((res && res.error) || "the app stopped listening");
       };

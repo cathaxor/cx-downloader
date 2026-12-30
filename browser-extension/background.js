@@ -14,8 +14,8 @@ let lastFallbackError = "";
 // content script are rejected with a "reload the tab" error instead of
 // failing mysteriously (their extension APIs are gone after a reload).
 const EXT_VER = (() => {
-  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.1"; }
-  catch (e) { return "1.2.1"; }
+  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.3.2"; }
+  catch (e) { return "1.3.2"; }
 })();
 
 // Never observe, sniff, or interfere with traffic initiated by VPNs or any other extension.
@@ -315,6 +315,9 @@ async function sendToHost(url, filename, extra) {
       }
     }
     const ctx = typeof DCBridge !== "undefined" ? DCBridge.browserContext(url, extra) : { fromExtension: true };
+    if (extra && extra.visitorData && !ctx.visitorData) {
+      ctx.visitorData = String(extra.visitorData).slice(0, 256);
+    }
     // The exact Cookie the browser sent with this request beats a cookie-jar
     // lookup (and never leaves its own host: the request was to that URL).
     if (ctx._cookie && !pageOnly && (!cookie || (extra && extra.fromRequest))) cookie = ctx._cookie;
@@ -870,10 +873,16 @@ function msg(key, english) {
   try { return (chrome.i18n && chrome.i18n.getMessage(key)) || english; } catch (e) { return english; }
 }
 
+let menuBuildInFlight = false;
 function setupContextMenus() {
   const cm = (typeof chrome !== "undefined" && chrome.contextMenus) || (typeof api !== "undefined" && api.contextMenus);
-  if (!cm || typeof cm.create !== "function") return;
+  if (!cm || typeof cm.create !== "function" || menuBuildInFlight) return;
+  menuBuildInFlight = true;
+  let built = false;
   const build = () => {
+    if (built) return;
+    built = true;
+    menuBuildInFlight = false;
     try {
       cm.create({
         id: "send-to-cx-downloader",
@@ -913,7 +922,7 @@ function setupContextMenus() {
     try {
       const p = cm.removeAll(build);
       if (p && typeof p.then === "function") {
-        p.then(build).catch(() => {});
+        p.then(build, build);
       }
     } catch (e) {
       build();
@@ -1099,17 +1108,16 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 // ---- automatic capture ----
-async function performBrowserCapture(item) {
-  if (typeof detectionOn !== "undefined" && !detectionOn) return;
+async function performBrowserCapture(item, state) {
   const cfg = await settings();
   const url = item.finalUrl || item.url;
   if (!url || !/^https?:\/\//i.test(url)) return; // blobs/data stay in browser
   if (!cfg.autoCapture) return;
   // Ignore already finished or historical downloads from prior browser sessions
   if (item.state && item.state !== "in_progress") return;
-  if (typeof WORKER_START_TIME !== "undefined" && item.startTime) {
+  if (item.startTime) {
     const t = new Date(item.startTime).getTime();
-    if (t > 0 && t < WORKER_START_TIME - 3000) return;
+    if (t > 0 && Date.now() - t > 60_000) return;
   }
   // Never hijack downloads initiated by CX Downloader itself OR any other extension
   // (VPN tools, screenshotters, Save Page WE, SingleFile, other download managers).
@@ -1122,7 +1130,10 @@ async function performBrowserCapture(item) {
   const post = ctx._post || nonReplayableDownload(item.url) || nonReplayableDownload(url);
   if (post && ctx.method !== "POST") return;
   if (hostBlocked(url, cfg.blockHosts)) return; // P0.1 site filter
-  if (!typeAllowed(cfg, item.filename, url)) return; // the app's file types
+  if (!typeAllowed(cfg, item.filename, url)) {
+    if (state && !item.filename) state.skippedNoName = true;
+    return;
+  }
   if (freshSeen(url, item.filename)) return; // our own fallback re-download or duplicate
   // Honor the size filter here too (sniffer-only before): tiny files stay
   // in the browser. Unknown sizes (0/undefined) still capture.
@@ -1200,12 +1211,22 @@ try {
 const browserCaptures = new Map();
 function captureBrowserDownload(item) {
   const previous = browserCaptures.get(item.id);
-  if (previous) { Object.assign(previous.item,item); return previous.promise; }
-  const state = {item:{...item},promise:null};
-  state.promise = performBrowserCapture(state.item).catch(e => {
-    console.error("[cx-downloader] capture failed",e);
+  if (previous) {
+    const hadName = !!previous.item.filename;
+    Object.assign(previous.item, item);
+    if (!hadName && item.filename && previous.skippedNoName) {
+      previous.skippedNoName = false;
+      previous.promise = performBrowserCapture(previous.item, previous).catch(e => {
+        console.error("[cx-downloader] capture failed", e);
+      });
+    }
+    return previous.promise;
+  }
+  const state = { item: { ...item }, skippedNoName: false, promise: null };
+  state.promise = performBrowserCapture(state.item, state).catch(e => {
+    console.error("[cx-downloader] capture failed", e);
   });
-  browserCaptures.set(item.id,state);
+  browserCaptures.set(item.id, state);
   if (browserCaptures.size > 200) browserCaptures.delete(browserCaptures.keys().next().value);
   return state.promise;
 }
@@ -1226,7 +1247,6 @@ if (chrome.downloads.onDeterminingFilename) {
     if (item.byExtensionId) return false;
     const url = item.finalUrl || item.url || "";
     if (!/^https?:\/\//i.test(url)) return false;
-    if (typeof detectionOn !== "undefined" && !detectionOn) return false;
     let settled = false;
     const done = () => {
       if (settled) return;
@@ -1248,18 +1268,20 @@ if (chrome.downloads.onDeterminingFilename) {
 // uses the shared early-link path plus downloads.onDeterminingFilename above.
 async function captureAttachmentResponse(details) {
   try {
-    if (typeof detectionOn !== "undefined" && !detectionOn) return {};
+    if (details && details.tabId !== undefined && details.tabId < 0) return {};
     const src = (details && (details.initiator || details.originUrl || details.documentUrl)) || "";
     if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)) return {};
+    if (typeof skipped === "function" && skipped(details.url)) return {};
     const file = DCRank.attachmentDownload(details);
     if (!file || freshSeen(details.url, file.filename)) return {};
     const cfg = await settings();
     const minBytes = Math.max(0, Number(cfg.minSizeKB) || 0) * 1024;
     if (!cfg.autoCapture || hostBlocked(details.url, cfg.blockHosts)
+        || (typeof typeAllowed === "function" && !typeAllowed(cfg, file.filename, details.url))
         || (file.size > 0 && file.size < minBytes)) return {};
     const pageUrl = details.originUrl || details.documentUrl || null;
     const ok = await sendToHost(details.url, file.filename,
-      {pageUrl, referer:pageUrl, mime:file.mime, size:file.size || null});
+      {pageUrl, referer:pageUrl, mime:file.mime, size:file.size || null, fromRequest:true});
     // If the app declines, continue the original request, including its
     // authentication/session. Do not cancel and recreate this request.
     markSeen(details.url, null);
@@ -1354,13 +1376,26 @@ async function ensureOffscreen() {
 // was actually built: .mp4, .ts or .m4a).
 async function bdlSaveBlob(j, blobUrl, ext, note, bytes) {
   const name = j.filename.replace(/\.(mp4|ts|m4a|webm|mkv)$/i, "") + (ext || ".mp4");
+  j.filename = name;
   j.phase = "Saving";
   j.size = bytes || 0;
   j.blobUrl = blobUrl;
   if (note) j.note = note;
   try {
     j.downloadId = await bdlDownload(blobUrl, name);
-    j.filename = name;
+    // In case a small blob completed synchronously before downloadId was stored:
+    try {
+      const [d] = await api.downloads.search({ id: j.downloadId });
+      if (d && d.state === "complete" && bdlJobs.has(j.id)) {
+        const size = d.fileSize || d.totalBytes || j.size;
+        const path = d.filename || "";
+        await bdlRelease(j);
+        await bdlFinish(j, "done", { size, phase: "Done", path });
+        if (path) {
+          try { await hostSend({ type: "record", url: j.src, filename: path, pageUrl: j.page || null }); } catch (e) {}
+        }
+      }
+    } catch (e) {}
   } catch (e) {
     await bdlRelease(j);
     await bdlFinish(j, "failed", { error: String((e && e.message) || e) });
@@ -1369,7 +1404,12 @@ async function bdlSaveBlob(j, blobUrl, ext, note, bytes) {
 async function bdlRelease(j) {
   if (!j.blobUrl) return;
   if (chrome.offscreen) {
-    try { await api.runtime.sendMessage({ target: "offscreen", type: "bdl-revoke", id: j.id }); } catch (e) {}
+    try {
+      const resp = await api.runtime.sendMessage({ target: "offscreen", type: "bdl-revoke", id: j.id });
+      if (resp && resp.idle && typeof chrome.offscreen.closeDocument === "function") {
+        await chrome.offscreen.closeDocument().catch(() => {});
+      }
+    } catch (e) {}
   } else {
     try { URL.revokeObjectURL(j.blobUrl); } catch (e) {}
   }
@@ -1527,6 +1567,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           quality: msg.quality || null,
           dur: msg.dur || null,
           audioExpected: !!msg.audioExpected,
+          visitorData: msg.visitorData || null,
         });
         hostOk = ok;
         setBadge();
@@ -1726,7 +1767,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg.type === "clearMedia") {
       const tabId = msg.tabId;
-      if (Number.isInteger(tabId)) { tabMedia.delete(tabId); tabPlaylist.delete(tabId); setBadge(); }
+      if (Number.isInteger(tabId)) { tabMedia.delete(tabId); tabPlaylist.delete(tabId); setTabBadge(tabId, 0); }
       return { ok: true };
     }
     if (msg.type === "skipLink" && typeof msg.url === "string" && /^https?:\/\//i.test(msg.url)) {
@@ -1756,7 +1797,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         live: typeof DCBridge !== "undefined" && DCBridge.live(), captureTypes: cfg.captureTypes || "" };
     }
     if (msg.type === "setAuto" && typeof msg.value === "boolean") {
-      await api.storage.local.set({ autoCapture: msg.value });
+      const { appPrefs = {} } = await api.storage.local.get({ appPrefs: {} });
+      await api.storage.local.set({ autoCapture: msg.value, appPrefs: { ...appPrefs, autoCapture: msg.value } });
       await mirrorToApp({ autoCapture: msg.value });
       await syncBrowserDownloadUI();
       return { ok: true };
@@ -1764,7 +1806,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === "setDetection" && typeof msg.value === "boolean") {
       detectionOn = msg.value;
       await api.storage.local.set({ detection: msg.value });
-      if (!msg.value) { tabMedia.clear(); tabPlaylist.clear(); setBadge(); }
+      if (!msg.value) {
+        for (const tabId of tabMedia.keys()) setTabBadge(tabId, 0);
+        tabMedia.clear();
+        tabPlaylist.clear();
+        setBadge();
+      }
       return { ok: true };
     }
     if (msg.type === "setDeepDetect" && typeof msg.value === "boolean") {
@@ -1782,8 +1829,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let ok = false;
       if (msg.minSizeKB !== undefined) {
         const n = parseInt(msg.minSizeKB, 10);
-        if (!Number.isFinite(n) || n < 0 || n > 100000) {
-          return { ok: false, error: "min size must be 0–100000 KB" };
+        if (!Number.isFinite(n) || n < 0 || n > 10_000_000) {
+          return { ok: false, error: "min size must be 0–10000000 KB" };
         }
         patch.minSizeKB = n;
         ok = true;
@@ -1793,7 +1840,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ok = true;
       }
       if (!ok) return { ok: false, error: "nothing valid to save" };
-      await api.storage.local.set(patch);
+      const { appPrefs = {} } = await api.storage.local.get({ appPrefs: {} });
+      await api.storage.local.set({ ...patch, appPrefs: { ...appPrefs, ...patch } });
       await mirrorToApp(patch);
       return { ok: true };
     }
@@ -1823,8 +1871,13 @@ function browserCanTake(c) {
 
 if (typeof DCBridge !== "undefined") {
   DCBridge.on("state", (m) => {
-    hostOk = hostOk || !!m.live;
-    if (m.live) { lastHostError = ""; setBadge(); }
+    hostOk = !!m.live;
+    if (m.live) lastHostError = "";
+    setBadge();
+    for (const [tabId, list] of tabMedia) {
+      const badgeN = list.filter((e) => !e.child && e.kind !== "subtitle").length;
+      setTabBadge(tabId, badgeN);
+    }
   });
   DCBridge.on("settings", async (m) => {
     const prefs = (m.settings && typeof m.settings === "object") ? m.settings : {};

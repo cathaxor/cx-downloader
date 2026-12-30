@@ -104,7 +104,7 @@ chrome.runtime.sendMessage({ type: "getState" }, (res) => {
     return;
   }
   hostOk = !!res.hostOk;
-  $("conn").textContent = res.hostOk ? "● App connected" : "● Browser only";
+  $("conn").textContent = res.hostOk ? "App connected" : "Browser only";
   $("conn").className = res.hostOk ? "conn ok" : "conn bad";
   $("conn").title = res.hostOk ? "CX Downloader is ready" : (res.hostError || "CX Downloader is not running — videos can still be downloaded in the browser.");
   $("auto").checked = !!res.autoCapture;
@@ -565,7 +565,7 @@ function render(peek, pageUrl) {
   }
   const order = { videos: 0, streams: 1, other: 2 };
   items.sort((a, b) => order[a.kind] - order[b.kind]);
-  const browserCount = items.filter((it) => it.options.some((o) => o.browser)).length;
+  const browserCards = items.map((it) => card(it, "browser")).filter(Boolean);
   // 1) With the app: every quality, the app resolves and merges.
   box.appendChild(group("app", "Download with CX Downloader", hostOk ? "" : "app not running", items.length, "", (b) => {
     if (!hostOk) {
@@ -577,14 +577,14 @@ function render(peek, pageUrl) {
     for (const it of items) { const c = card(it, "app"); if (c) b.appendChild(c); }
   }));
   // 2) In the browser: no app needed (pairs and streams are joined here).
-  box.appendChild(group("browser", "Download in browser", "no app needed", browserCount, "br", (b) => {
-    if (!browserCount) {
+  box.appendChild(group("browser", "Download in browser", "no app needed", browserCards.length, "br", (b) => {
+    if (!browserCards.length) {
       const n = document.createElement("div");
       n.className = "empty";
       n.textContent = "These need the app (the page only names them; the app resolves them).";
       b.appendChild(n);
     }
-    for (const it of items) { const c = card(it, "browser"); if (c) b.appendChild(c); }
+    for (const c of browserCards) b.appendChild(c);
   }));
   enrich(items, pageUrl);
 }
@@ -684,6 +684,11 @@ function updateDlCount() {
   });
 }
 
+const safeHost = (u) => {
+  if (!u) return "browser";
+  try { return new URL(u).hostname || "browser"; } catch (e) { return "browser"; }
+};
+
 let renderingDownloads = false;
 async function renderDownloads() {
   if (renderingDownloads) return;
@@ -707,7 +712,7 @@ async function renderDownloads() {
       const pieces = j.total > 0 ? `${j.done}/${j.total} pieces · ` : "";
       const frac = j.kind === "file" ? (j.size > 0 ? j.bytes / j.size : 0) : (j.total > 0 ? j.done / j.total : 0);
       box.appendChild(jobCard({
-        src: j.page ? new URL(j.page).hostname : "browser", name: j.filename, state: "running",
+        src: safeHost(j.page), name: j.filename, state: "running",
         chipText: j.phase || "Downloading", frac, indeterminate: !(frac > 0) && j.phase !== "Saving",
         line: `${pieces}${fmtSize(j.bytes) || "0 B"}${j.size > 0 && j.kind === "file" ? " of " + fmtSize(j.size) : ""}`,
         actions: [[SVG.x, "Cancel", () => chrome.runtime.sendMessage({ type: "bdlCancel", id: j.id }, () => renderDownloads())]],
@@ -723,7 +728,7 @@ async function renderDownloads() {
       }
       acts.push([SVG.trash, "Remove from history", () => chrome.runtime.sendMessage({ type: "bdlForget", id: h.id }, () => renderDownloads())]);
       box.appendChild(jobCard({
-        src: `${ago(h.endedAt || h.startedAt)} · ${h.page ? new URL(h.page).hostname : "browser"}`, name: h.filename,
+        src: `${ago(h.endedAt || h.startedAt)} · ${safeHost(h.page)}`, name: h.filename,
         state: h.state, chipText: ok ? "Done" : h.state === "cancelled" ? "Cancelled" : "Failed", chipCls: ok ? "ok" : "bad",
         line: `${(h.kind || "file").toUpperCase()}${h.size > 0 ? " · " + fmtSize(h.size) : ""}${h.note ? " · " + h.note : ""}`,
         error: ok ? "" : h.error, actions: acts,

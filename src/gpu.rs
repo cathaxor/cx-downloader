@@ -47,13 +47,18 @@ pub fn want_software_mode() -> bool {
 
 /// Build universal low-footprint `eframe::NativeOptions` for any CX Downloader window.
 pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
+    let sw = want_software_mode();
     let mut opts = eframe::NativeOptions {
         viewport,
         vsync: true,
         multisampling: 0,
         depth_buffer: 0,
         stencil_buffer: 0,
-        hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+        hardware_acceleration: if sw {
+            eframe::HardwareAcceleration::Off
+        } else {
+            eframe::HardwareAcceleration::Preferred
+        },
         ..Default::default()
     };
 

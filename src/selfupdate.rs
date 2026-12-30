@@ -50,9 +50,27 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
-/// Where downloads and unpacking happen.
+/// Where downloads and unpacking happen (PID-scoped to avoid collisions).
 fn work_dir() -> PathBuf {
-    std::env::temp_dir().join("download-craft-update")
+    std::env::temp_dir().join(format!("download-craft-update-{}", std::process::id()))
+}
+
+const MAX_UPDATE_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_UNPACK_BYTES: u64 = 300 * 1024 * 1024;
+const MAX_UNPACK_ENTRIES: usize = 5_000;
+
+fn allowed_update_url(url: &str) -> bool {
+    if url.starts_with("https://github.com/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/")
+    {
+        return true;
+    }
+    #[cfg(test)]
+    if url.starts_with("http://127.0.0.1:") {
+        return true;
+    }
+    false
 }
 
 /// Download `asset` and check it. `progress` gets 0.0..=1.0.
@@ -60,6 +78,17 @@ pub async fn download(client: &reqwest::Client, asset: &Asset, mut progress: imp
     use futures_util::StreamExt;
     use sha2::{Digest, Sha256};
     use std::io::Write;
+    if !allowed_update_url(&asset.url) {
+        return Err(anyhow!("refusing update download from untrusted URL"));
+    }
+    let want_sha = asset
+        .sha256
+        .as_deref()
+        .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| anyhow!("the release checksum (SHA-256) is missing or unavailable; refusing unverified update"))?;
+    if asset.size > MAX_UPDATE_BYTES {
+        return Err(anyhow!("the update exceeds the 200 MB safety limit"));
+    }
     let dir = work_dir();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
@@ -69,39 +98,57 @@ pub async fn download(client: &reqwest::Client, asset: &Asset, mut progress: imp
     if !resp.status().is_success() {
         return Err(anyhow!("the update download failed (HTTP {})", resp.status()));
     }
+    if let Some(cl) = resp.content_length() {
+        if cl > MAX_UPDATE_BYTES {
+            return Err(anyhow!("the update exceeds the 200 MB safety limit"));
+        }
+    }
     let total = resp.content_length().unwrap_or(asset.size).max(1);
     let mut file = std::fs::File::create(&path)?;
     let mut hasher = Sha256::new();
     let mut got = 0u64;
     let mut body = resp.bytes_stream();
-    while let Some(chunk) = body.next().await {
+    while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(30), body.next())
+        .await
+        .map_err(|_| anyhow!("the update download timed out"))?
+    {
         let chunk = chunk.context("downloading the update")?;
+        got = got.saturating_add(chunk.len() as u64);
+        if got > MAX_UPDATE_BYTES {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(anyhow!("the update exceeds the 200 MB safety limit"));
+        }
         file.write_all(&chunk)?;
         hasher.update(&chunk);
-        got += chunk.len() as u64;
         progress((got as f32 / total as f32).min(1.0));
     }
     file.flush()?;
     drop(file);
     if asset.size > 0 && got != asset.size {
+        let _ = std::fs::remove_file(&path);
         return Err(anyhow!("the update is {got} bytes, the release says {}", asset.size));
     }
-    if let Some(want) = &asset.sha256 {
-        let have = format!("{:x}", hasher.finalize());
-        if !have.eq_ignore_ascii_case(want) {
-            return Err(anyhow!("the update's checksum does not match the release (got {have}, expected {want})"));
-        }
+    let have = format!("{:x}", hasher.finalize());
+    if !have.eq_ignore_ascii_case(want_sha) {
+        let _ = std::fs::remove_file(&path);
+        return Err(anyhow!("the update's checksum does not match the release (got {have}, expected {want_sha})"));
     }
     Ok(path)
 }
 
 /// Unpack the zip next to it and return the folder that holds the program.
 pub fn unpack(zip_path: &Path) -> Result<PathBuf> {
+    use std::io::Read;
     let out = zip_path.with_extension("unpacked");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out)?;
     let file = std::fs::File::open(zip_path)?;
     let mut zip = zip::ZipArchive::new(file).context("the update is not a readable zip")?;
+    if zip.len() > MAX_UNPACK_ENTRIES {
+        return Err(anyhow!("the update archive has too many entries ({})", zip.len()));
+    }
+    let mut total_written: u64 = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
         // `enclosed_name` refuses absolute paths and `..`: nothing may land
@@ -115,9 +162,17 @@ pub fn unpack(zip_path: &Path) -> Result<PathBuf> {
         if let Some(p) = dest.parent() {
             std::fs::create_dir_all(p)?;
         }
+        let rem = MAX_UNPACK_BYTES.saturating_sub(total_written);
         let mut f = std::fs::File::create(&dest)?;
-        // Reading to the end checks each file's CRC.
-        std::io::copy(&mut entry, &mut f).with_context(|| format!("unpacking {}", entry.name()))?;
+        // Reading to the end checks each file's CRC while bounding total unpacked size.
+        let n = std::io::copy(&mut entry.by_ref().take(rem.saturating_add(1)), &mut f)
+            .with_context(|| format!("unpacking {}", entry.name()))?;
+        if n > rem {
+            drop(f);
+            let _ = std::fs::remove_dir_all(&out);
+            return Err(anyhow!("the update archive exceeds the 300 MB safety limit"));
+        }
+        total_written = total_written.saturating_add(n);
     }
     find_program_dir(&out).ok_or_else(|| anyhow!("the update has no {}", exe_name()))
 }
@@ -148,14 +203,19 @@ fn find_program_dir(root: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Every file under `dir`, as paths relative to it.
+/// Every file under `dir`, as paths relative to it (never follows symlinks).
 fn files_under(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d)? {
-            let p = e?.path();
-            if p.is_dir() {
+            let e = e?;
+            let ty = e.file_type()?;
+            if ty.is_symlink() {
+                continue;
+            }
+            let p = e.path();
+            if ty.is_dir() {
                 stack.push(p);
             } else if let Ok(rel) = p.strip_prefix(dir) {
                 out.push(rel.to_path_buf());
@@ -221,16 +281,30 @@ pub fn install(new_dir: &Path, target: &Path) -> Result<usize> {
     Ok(files.len())
 }
 
-/// Remove `.dcold` leftovers in the app's folder (best effort, at start).
+/// Remove `.dcold` leftovers in the app's own immediate folder and known
+/// subdirs (best effort, at start; never follows symlinks or unrelated trees).
 pub fn cleanup() {
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return };
-    let Ok(files) = files_under(&dir) else { return };
-    for rel in files {
-        if rel.to_string_lossy().ends_with(OLD_SUFFIX) {
-            let _ = std::fs::remove_file(dir.join(rel));
+    let scan_dirs = [
+        dir.clone(),
+        dir.join("bin"),
+        dir.join("browser-extension"),
+        dir.join("browser-extension-firefox"),
+    ];
+    for d in &scan_dirs {
+        let Ok(entries) = std::fs::read_dir(d) else { continue };
+        for entry in entries.flatten() {
+            let Ok(ty) = entry.file_type() else { continue };
+            if ty.is_symlink() || !ty.is_file() {
+                continue;
+            }
+            if entry.file_name().to_string_lossy().ends_with(OLD_SUFFIX) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
     }
     let _ = std::fs::remove_dir_all(work_dir());
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("download-craft-update"));
 }
 
 /// Start the (new) program; it waits for this process to end first.

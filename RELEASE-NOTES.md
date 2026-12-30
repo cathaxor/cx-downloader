@@ -1,4 +1,27 @@
-# CX Downloader 1.3.1 — Verified Windows Setup Installer, Unlimited Downloads & Universal Smooth Video
+# CX Downloader 1.3.2 — Full-Suite Security, Engine, UI & Extension Audit Release
+
+## What's new in 1.3.2
+
+**Security, Protocol & Archive Hardening**
+- **BitTorrent & Magnet Engine (`src/torrent.rs`, `src/model.rs`)**: Sanitized single-file `info.name` against path traversal, enforced 64-level bencode depth & overflow checks, strict `is_torrent` vs `is_local_torrent_file` separation (rejecting UNC/SMB paths from remote sources), randomized BEP 15 UDP transaction IDs + reply validation, BEP 9 metadata length & deadline validation, bounds-checked `MSG_HAVE` bitfield allocation (preventing OOM), peer stall deadlines, clean pause support (no longer marking paused torrents as Failed), and recursive directory byte counting so completed multi-file torrents reliably finish as `Completed`.
+- **FTP/FTPS, Archives, Google Drive, Debrid & RSS (`src/ftp.rs`, `src/archive.rs`, `src/gdrive.rs`, `src/debrid.rs`, `src/rss.rs`)**: Blocked FTP CRLF/NUL command injection & PASV SSRF to private/loopback/link-local hosts, added 30s timeouts & bounded 16 KiB reply reads, honored saved site logins; hardened 7z solid-archive drain limits & RAR symlink/size enforcement; moved AllDebrid/Premiumize API tokens out of URL query strings with secret scrubbing on error messages and cleared origin cookies/headers before Debrid CDN downloads; capped RSS feeds (10 MiB / 30s), fixed XML entity double-unescaping, CDATA handling, unique feed IDs, and newest-GUID polling; fixed Google Drive multi-form confirmation scanning, Drawings export URLs, and 429/5xx handling.
+- **Self-Updater, Installer, Native Host & Remote Dashboard (`src/selfupdate.rs`, `src/installer.rs`, `src/native_host.rs`, `src/remote.rs`, `src/main.rs`)**: Enforced mandatory SHA-256 checksum verification + trusted GitHub URL + 200 MiB download / 300 MiB zip-bomb limits + symlink-safe cleanup in `selfupdate.rs`; switched shortcut creation to environment variables (zero PowerShell quoting bugs), removed `%*` from `.bat` native-host launchers (preventing `&`/`|` command injection on Windows usernames), fixed Uninstaller error/retry UI & safe `bin/` cleanup; added OS-seeded PINs, constant-time comparison, per-IP brute-force lockout (`429`), 32-connection semaphore, `watch` shutdown channel, and strict `/api/add` URL validation to Remote Dashboard; tightened CLI mode dispatch to `args[1]` and guarded 1 MiB native-messaging frames + heartbeats.
+
+**Download Engine & Media Extraction (`src/engine.rs`, `src/video.rs`)**
+- Fixed `is_video_url()` to use strict `url::Url` host matching (preventing `x.com` from falsely matching `dropbox.com`/`firefox.com`/`netflix.com`) and added `--` terminators before all `yt-dlp` URL arguments.
+- Restored YouTube native-engine fallback when `yt-dlp` fails, propagated cancellation & real `yt-dlp` errors, preserved real audio extensions (`.mp3`/`.m4a`/`.opus`) on audio-only downloads, added HLS/DASH segment timeouts and capped HLS probe storms (>256 segments), claimed destination locks in `download_dash`, persisted scrubbed cross-host headers across fallback retries, and eliminated redundant concurrent helper fetches.
+
+**Desktop UI, Settings & Companion Windows (`src/app.rs`, `src/settings.rs`, `src/confirm.rs`, `src/links.rs`, `src/gpu.rs`, `src/browser_ext.rs`)**
+- Fixed draggable manual sliders (`slider_cap`), implemented the Queues *"When queue finishes"* dropdown menu, enabled OS `"system"` theme detection, fixed live speed-limit updates, synced `add_conns` with `connections_default`, fixed title-bar restart chip & `"Updating…"` state, fixed About License/Credits links, and fixed `start_probe` magnet disconnect lock.
+- Fixed destructive truncation of `folder_rules` (8 → 32) and `speed_windows` (6 → 24) across `app.rs` & `confirm.rs`, added **Simultaneous downloads (1–64)** slider in `Settings → Download Engine`, fixed Windows Startup toggle persistence, multi-digit `slider_row` editing, unique `window_row` IDs, persistent `open_gfx`/`open_lang` cards, `ZIP/RAR/7z` checkbox layout, `plugin_card_ffmpeg` state, masked Debrid API key input, cached 2s polling for IP/browser/extension checks, and proper `explorer.exe /select,"<path>"` quoting for paths with spaces.
+
+**Browser Extension (`browser-extension/`)**
+- Eliminated YouTube Trusted Types CSP crash by replacing `innerHTML` on in-page connection badges with pure DOM construction; added full Light/Dark theme support to the floating video bar & panel buttons and stripped duplicate extensions on `.vtt` subtitles.
+- Decoupled video detection toggle (`detectionOn`) from regular file downloads (`autoCapture`), fixed `onCreated` → `onDeterminingFilename` filename race, updated `appPrefs` immediately on popup setting changes (up to `10,000,000 KB`), added Firefox `pageFetch` cross-browser messaging, Firefox `captureAttachmentResponse` filters, DASH `SegmentTimeline r="-1"` support, safe URL hostname parsing in the Downloads tab, consistent YouTube browser-mode counts, idle offscreen document closing, and accurate `DCBridge` disconnect badges.
+
+---
+
+## Included from 1.3.1 — Verified Windows Setup Installer, Unlimited Downloads & Universal Smooth Video
 
 ## What's new in 1.3.1
 

@@ -3583,10 +3583,11 @@ async fn download_hls(
     // The map names this playlist before any segment arrives, so a run that
     // stops midway resumes from the segment files it already finished.
     save_map(&done);
-    // 4. Byte totals via concurrent ranged HEADs (best-effort).
+    // 4. Byte totals via concurrent ranged HEADs (best-effort, capped to avoid
+    // spawning thousands of probes on long VOD playlists).
     let parallel = connections.clamp(4, 16);
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(parallel));
-    {
+    if segs.len() <= 256 {
         let mut total_known: u64 = 0;
         let mut any_known = false;
         let mut probes = Vec::new();
@@ -3595,8 +3596,12 @@ async fn download_hls(
             let opts = opts.clone();
             let u = s.clone();
             let sem = sem.clone();
+            let shared = shared.clone();
             probes.push(tokio::spawn(async move {
                 let _p = sem.acquire_owned().await;
+                if shared.cancelled.load(Ordering::SeqCst) {
+                    return None;
+                }
                 let r = opts
                     .get(&client, &u)
                     .header(reqwest::header::RANGE, "bytes=0-0")
@@ -3610,6 +3615,9 @@ async fn download_hls(
             }));
         }
         for h in probes {
+            if shared.cancelled.load(Ordering::SeqCst) {
+                return Err(anyhow!("cancelled"));
+            }
             if let Ok(Some(n)) = h.await {
                 total_known = total_known.saturating_add(n);
                 any_known = true;
@@ -3727,18 +3735,22 @@ async fn download_hls(
                         use futures_util::StreamExt;
                         let expect_len = resp.content_length();
                         let mut buf = Vec::new();
+                        let chunk_timeout = std::time::Duration::from_secs(opts.timeout_secs.max(15));
                         let mut stream = resp.bytes_stream();
                         let mut bad: Option<anyhow::Error> = None;
-                        while let Some(chunk) = stream.next().await {
+                        loop {
+                            let next = match tokio::time::timeout(chunk_timeout, stream.next()).await {
+                                Ok(Some(c)) => c,
+                                Ok(None) => break,
+                                Err(_) => {
+                                    bad = Some(anyhow!("segment stalled (no data for {}s)", chunk_timeout.as_secs()));
+                                    break;
+                                }
+                            };
                             if abort.load(Ordering::SeqCst) {
                                 sub_saturating(&shared.downloaded, attempt_bytes);
                                 return Err(anyhow!("cancelled"));
                             }
-                            // Pause holds in-flight segments too (finishing a
-                            // dozen parallel segments kept tens of MB arriving
-                            // after Pause). Reading stops, so TCP stops the
-                            // server; nothing received is lost. A connection
-                            // the server drops meanwhile takes the retry path.
                             if shared.paused.load(Ordering::SeqCst) {
                                 if let Err(e) = wait_if_paused(&shared).await {
                                     sub_saturating(&shared.downloaded, attempt_bytes);
@@ -3746,7 +3758,7 @@ async fn download_hls(
                                     return Err(e);
                                 }
                             }
-                            match chunk {
+                            match next {
                                 Ok(bytes) => {
                                     buf.extend_from_slice(&bytes);
                                     attempt_bytes += bytes.len() as u64;
@@ -4251,50 +4263,51 @@ async fn fallback_chain(
     } else {
         None
     };
+    let mut opts = opts.clone();
     let mut err = err;
     // Cross-host CDN redirect while carrying origin-scoped captured headers:
     // drop the captured headers so origin tokens never leak to the CDN host,
-    // and retry cleanly so cross-domain redirects (S3/R2/Cloudflare/GitHub/hosters) succeed.
+    // and persist the scrubbed opts for any later fallback step.
     let cross_host_hdr = format!("{err:#}").contains("redirected to another site while carrying captured browser headers");
     if cross_host_hdr && !opts.captured_headers.headers.is_empty() {
         job_log(&opts.log_key, "cross-host CDN redirect: retrying cleanly without origin headers");
-        let mut o2 = opts.clone();
-        o2.captured_headers = CapturedHeaders::default();
+        opts.captured_headers = CapturedHeaders::default();
         reset_counters(shared);
-        match download_inner(url.to_string(), dest.clone(), connections, o2, shared.clone()).await {
+        match download_inner(url.to_string(), dest.clone(), connections, opts.clone(), shared.clone()).await {
             Ok(()) => return Ok(()),
             Err(e) => err = e,
         }
     }
     if let Some(page) = yt_page {
-        let client = opts.build_client()?;
-        if !shared.ytdlp_tried.load(Ordering::SeqCst) {
-            let sh_p = Arc::clone(shared);
-            if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
-                if dbg {
-                    eprintln!("[dbg] native YouTube engine failed ({err:#}); continuing with yt-dlp");
-                }
-                shared.set_note(format!("the app's own YouTube engine failed ({err:#}) - yt-dlp took over"));
-                job_log(&opts.log_key, "falling back to yt-dlp");
-                reset_counters(shared);
-                match download_with_ytdlp(&exe, &page, &actual, connections, opts, shared).await {
-                    Ok(()) => return Ok(()),
-                    Err(e) => err = e,
+        if let Ok(client) = opts.build_client() {
+            if !shared.ytdlp_tried.load(Ordering::SeqCst) {
+                let sh_p = Arc::clone(shared);
+                if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+                    if dbg {
+                        eprintln!("[dbg] native YouTube engine failed ({err:#}); continuing with yt-dlp");
+                    }
+                    shared.set_note(format!("the app's own YouTube engine failed ({err:#}) - yt-dlp took over"));
+                    job_log(&opts.log_key, "falling back to yt-dlp");
+                    reset_counters(shared);
+                    match download_with_ytdlp(&exe, &page, &actual, connections, &opts, shared).await {
+                        Ok(()) => return Ok(()),
+                        Err(e) => err = e,
+                    }
                 }
             }
-        }
-        // A bot check ("Sign in to confirm you're not a bot") can clear with
-        // the page's own visitor id when there are no cookies to send.
-        let visitor = opts.browser.as_ref().map(|b| b.visitor_data.clone()).unwrap_or_default();
-        let bot = format!("{err:#}").to_ascii_lowercase();
-        if !visitor.is_empty() && opts.cookie.trim().is_empty() && (bot.contains("not a bot") || bot.contains("sign in to confirm")) {
-            if let Ok(exe) = ensure_ytdlp(&client).await {
-                let mut o2 = opts.clone();
-                o2.ytdlp_visitor_data = visitor;
-                reset_counters(shared);
-                match download_with_ytdlp(&exe, &page, &actual, connections, &o2, shared).await {
-                    Ok(()) => return Ok(()),
-                    Err(e) => err = e,
+            // A bot check ("Sign in to confirm you're not a bot") can clear with
+            // the page's own visitor id when there are no cookies to send.
+            let visitor = opts.browser.as_ref().map(|b| b.visitor_data.clone()).unwrap_or_default();
+            let bot = format!("{err:#}").to_ascii_lowercase();
+            if !visitor.is_empty() && opts.cookie.trim().is_empty() && (bot.contains("not a bot") || bot.contains("sign in to confirm")) {
+                if let Ok(exe) = ensure_ytdlp(&client).await {
+                    let mut o2 = opts.clone();
+                    o2.ytdlp_visitor_data = visitor;
+                    reset_counters(shared);
+                    match download_with_ytdlp(&exe, &page, &actual, connections, &o2, shared).await {
+                        Ok(()) => return Ok(()),
+                        Err(e) => err = e,
+                    }
                 }
             }
         }
@@ -4308,7 +4321,7 @@ async fn fallback_chain(
             if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
                 job_log(&opts.log_key, "native stream engine failed — falling back to yt-dlp + FFmpeg");
                 reset_counters(shared);
-                match download_with_ytdlp(&exe, url, &actual, connections, opts, shared).await {
+                match download_with_ytdlp(&exe, url, &actual, connections, &opts, shared).await {
                     Ok(()) => return Ok(()),
                     Err(e) => err = e,
                 }
@@ -4318,11 +4331,11 @@ async fn fallback_chain(
     // A company server that wants a Windows login (NTLM / Kerberos): the
     // pooled client cannot answer it, Windows' own HTTP stack can.
     let low = format!("{err:#}").to_ascii_lowercase();
-    if low.contains("401") && url.starts_with("http") && crate::winauth::server_wants_windows_login(opts, url).await {
+    if low.contains("401") && url.starts_with("http") && crate::winauth::server_wants_windows_login(&opts, url).await {
         job_log(&opts.log_key, "server wants an NTLM/Negotiate login: using Windows' HTTP stack");
         shared.set_note("Windows login (NTLM/Negotiate) - one connection");
         reset_counters(shared);
-        match crate::winauth::download(url, &actual, opts, shared).await {
+        match crate::winauth::download(url, &actual, &opts, shared).await {
             Ok(()) => return Ok(()),
             Err(e) => err = e,
         }
@@ -4489,12 +4502,13 @@ async fn download_inner(
     }
     // Resolve Vimeo before probing the CDN: a successful fragment response
     // proves nothing about the full video's size or completeness.
+    // Note: YouTube pages are handled in the fallback-capable branch below so a
+    // yt-dlp failure still falls through to the built-in native YouTube engine.
     let resolve_page = match vimeo_download_target(&url, &opts.referer)? {
         Some(page) => Some(page),
         // Video posts on social & streaming platforms: yt-dlp knows each site's
         // player (full HD video + separate audio merged via FFmpeg).
         None if social_video_page(&url) || ytdlp_direct_site(&url) => Some(url.clone()),
-        None if is_youtube_page(&url) && youtube_ytdlp_first(&opts) => Some(url.clone()),
         None => fragment_page(&normalize_media_url(&url), &opts.referer)?,
     };
     if let Some(page) = resolve_page {
@@ -4513,6 +4527,36 @@ async fn download_inner(
         shared.downloaded.store(0, Ordering::SeqCst);
         // Fail on extraction errors; never fall back to saving a fragment.
         return download_with_ytdlp(&exe, &page, &dest, connections, &opts, &shared).await;
+    }
+    // YouTube yt-dlp-first fast path (skips an extra probe when yt-dlp succeeds,
+    // and cleanly falls through to the native YouTube engine if yt-dlp fails).
+    if is_youtube_page(&url) && youtube_ytdlp_first(&opts) && !shared.ytdlp_tried.load(Ordering::SeqCst) {
+        let _job = claim_dest_job(&dest).ok_or_else(|| anyhow!("this destination is already downloading elsewhere"))?;
+        if let Ok(client) = opts.build_client() {
+            let sh_p = Arc::clone(&shared);
+            match ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+                Ok(exe) => {
+                    reset_counters(&shared);
+                    match download_with_ytdlp(&exe, &url, &dest, connections, &opts, &shared).await {
+                        Ok(()) => return Ok(()),
+                        Err(e) => {
+                            if shared.cancelled.load(Ordering::SeqCst) || e.to_string() == "cancelled" {
+                                return Err(e);
+                            }
+                            if is_debug() {
+                                eprintln!("[dbg] yt-dlp YouTube path failed, falling back to native engine: {e:#}");
+                            }
+                            reset_counters(&shared);
+                        }
+                    }
+                }
+                Err(e) => {
+                    if is_debug() {
+                        eprintln!("[dbg] yt-dlp unavailable for YouTube: {e:#}");
+                    }
+                }
+            }
+        }
     }
     // Facebook slice URLs (bytestart/byteend) can only ever return that
     // preview slice: normalize to the full-file URL before any probe, and
@@ -4724,13 +4768,16 @@ async fn download_inner(
     // is installed — or can be fetched once — it takes every quality above
     // the progressive file. Anything it cannot do falls through to the
     // built-in engine below, progressive fallback and all.
-    if is_yt && youtube_ytdlp_first(&opts) {
+    if is_yt && youtube_ytdlp_first(&opts) && !shared.ytdlp_tried.load(Ordering::SeqCst) {
         let sh_p = Arc::clone(&shared);
         match ensure_ytdlp_with_progress(&client, move |msg| sh_p.set_phase(msg)).await {
             Ok(exe) => {
                 match download_with_ytdlp(&exe, &url, &dest, connections, &opts, &shared).await {
                     Ok(()) => return Ok(()),
                     Err(e) => {
+                        if shared.cancelled.load(Ordering::SeqCst) || e.to_string() == "cancelled" {
+                            return Err(e);
+                        }
                         if is_debug() {
                             eprintln!("[dbg] yt-dlp path skipped: {e:#}");
                         }
@@ -4768,6 +4815,9 @@ async fn download_inner(
                 match download_with_ytdlp(&exe, &page, &dest, connections, &opts, &shared).await {
                     Ok(()) => return Ok(()),
                     Err(e) => {
+                        if shared.cancelled.load(Ordering::SeqCst) || e.to_string() == "cancelled" {
+                            return Err(e);
+                        }
                         shared.set_note(format!(
                             "captured file kept as-is: merging the page failed ({e:#}) - it may have no sound"
                         ));
@@ -4903,8 +4953,12 @@ async fn download_inner(
                     if !shared.ytdlp_tried.load(Ordering::SeqCst) {
                         let sh_p = Arc::clone(&shared);
                         if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
-                            if download_with_ytdlp(&exe, &page_url, &dest, connections, &opts, &shared).await.is_ok() {
-                                return Ok(());
+                            match download_with_ytdlp(&exe, &page_url, &dest, connections, &opts, &shared).await {
+                                Ok(()) => return Ok(()),
+                                Err(e) if shared.cancelled.load(Ordering::SeqCst) || e.to_string() == "cancelled" => {
+                                    return Err(e);
+                                }
+                                Err(_) => {}
                             }
                         }
                     }
@@ -4921,15 +4975,20 @@ async fn download_inner(
             }
             None => {
                 // Universal video extractor fallback: supports 1,800+ video/audio sites via yt-dlp.
+                let mut ytdlp_err: Option<anyhow::Error> = None;
                 if !shared.ytdlp_tried.load(Ordering::SeqCst) && !is_explicit_html_file(&page_url) {
                     let sh_p = Arc::clone(&shared);
                     if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
                         match download_with_ytdlp(&exe, &page_url, &dest, connections, &opts, &shared).await {
                             Ok(()) => return Ok(()),
                             Err(e) => {
+                                if shared.cancelled.load(Ordering::SeqCst) || e.to_string() == "cancelled" {
+                                    return Err(e);
+                                }
                                 if is_debug() {
                                     eprintln!("[dbg] universal yt-dlp fallback failed: {e:#}");
                                 }
+                                ytdlp_err = Some(e);
                             }
                         }
                     }
@@ -4940,6 +4999,12 @@ async fn download_inner(
                         return Err(anyhow!(
                             "YouTube is rate-limiting this network right now (bot check) — open the video in your browser, click the floating ⬇ Download this video button, and pick a quality there; the app will confirm the download"
                         ));
+                    }
+                    if let Some(e) = ytdlp_err {
+                        let msg = format!("{e:#}");
+                        if !msg.contains("Unsupported URL") {
+                            return Err(anyhow!("{msg}"));
+                        }
                     }
                     return Err(anyhow!(
                         "page has no downloadable video link — open it in your browser and click the floating ⬇ Download this video button, then pick a quality"
@@ -5427,6 +5492,7 @@ fn ytdlp_on_path() -> Option<std::path::PathBuf> {
 fn bundled_helper_path(names: &[&str]) -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut dirs = vec![dir.join("bin"), dir.to_path_buf()];
     #[cfg(target_os = "macos")]
     if let Some(contents) = dir.parent() {
@@ -5589,16 +5655,29 @@ where
             last_err = anyhow!("{label} fetch: HTTP {}", resp.status());
             continue;
         }
+        const MAX_HELPER_BYTES: usize = 256 * 1024 * 1024;
         let total = resp.content_length();
+        if total.is_some_and(|t| t > MAX_HELPER_BYTES as u64) {
+            return Err(anyhow!("{label} fetch: payload exceeds 256 MB safety limit"));
+        }
         let mut buf = Vec::with_capacity(total.unwrap_or(0).min(128 * 1024 * 1024) as usize);
         let mut resp = resp;
         let mut last_emit = std::time::Instant::now()
             .checked_sub(std::time::Duration::from_secs(1))
             .unwrap_or_else(std::time::Instant::now);
         let mut stream_err = None;
-        while let Some(chunk_res) = resp.chunk().await.transpose() {
+        loop {
+            let chunk_res = match tokio::time::timeout(std::time::Duration::from_secs(45), resp.chunk()).await {
+                Ok(Ok(Some(c))) => Ok(c),
+                Ok(Ok(None)) => break,
+                Ok(Err(e)) => Err(anyhow!("{label} download interrupted: {e:#}")),
+                Err(_) => Err(anyhow!("{label} download stalled (timed out)")),
+            };
             match chunk_res {
                 Ok(chunk) => {
+                    if buf.len().saturating_add(chunk.len()) > MAX_HELPER_BYTES {
+                        return Err(anyhow!("{label} fetch: payload exceeds 256 MB safety limit"));
+                    }
                     buf.extend_from_slice(&chunk);
                     if last_emit.elapsed() >= std::time::Duration::from_millis(160) {
                         last_emit = std::time::Instant::now();
@@ -5606,7 +5685,7 @@ where
                     }
                 }
                 Err(e) => {
-                    stream_err = Some(anyhow!("{label} download interrupted: {e:#}"));
+                    stream_err = Some(e);
                     break;
                 }
             }
@@ -5810,6 +5889,7 @@ fn zip_entry(zip: &[u8], name: &str) -> Result<Vec<u8>> {
 /// Async installer for portable Deno with streaming progress & concurrency guard.
 async fn deno_install_async_with_progress<F>(
     client: &reqwest::Client,
+    force: bool,
     on_progress: F,
 ) -> Result<std::path::PathBuf>
 where
@@ -5817,8 +5897,11 @@ where
 {
     static DENO_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = DENO_FETCH.lock().await;
-    let url = deno_zip_url().ok_or_else(|| anyhow!("no Deno build for this system"))?;
     let dst = deno_local_path().ok_or_else(|| anyhow!("no folder to keep Deno in"))?;
+    if !force && crate::platform::executable_file(&dst) {
+        return Ok(dst);
+    }
+    let url = deno_zip_url().ok_or_else(|| anyhow!("no Deno build for this system"))?;
     let zip = download_bytes_with_progress(
         client,
         &url,
@@ -5888,7 +5971,7 @@ where
         if !auto_manage_helpers_enabled() {
             return None;
         }
-        match deno_install_async_with_progress(client, on_progress).await {
+        match deno_install_async_with_progress(client, false, on_progress).await {
             Ok(p) => Some(("deno", p)),
             Err(_) => None,
         }
@@ -5902,13 +5985,28 @@ pub fn deno_install_blocking() -> Result<std::path::PathBuf> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         let client = helper_client()?;
-        deno_install_async_with_progress(&client, |_| {}).await
+        deno_install_async_with_progress(&client, true, |_| {}).await
     })
+}
+
+fn ytdlp_checked_stamp(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_file_name(".ytdlp_checked_ts")
 }
 
 /// Whether a helper we fetched is old enough to check for a newer YouTube
 /// extractor release (YouTube updates player challenges frequently).
 async fn ytdlp_stale(path: &std::path::Path) -> bool {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(raw) = tokio::fs::read_to_string(ytdlp_checked_stamp(path)).await {
+        if let Ok(prev) = raw.trim().parse::<u64>() {
+            if now_secs.saturating_sub(prev) < 24 * 3600 {
+                return false;
+            }
+        }
+    }
     let Ok(meta) = tokio::fs::metadata(path).await else {
         return true;
     };
@@ -5945,6 +6043,9 @@ pub fn is_youtube_list(url: &str) -> bool {
 /// The videos of a playlist / channel: (watch URL, title), via yt-dlp's
 /// flat listing (no video is downloaded). The list's own title comes first.
 pub async fn playlist_entries(url: &str, opts: &EngineOpts) -> Result<(String, Vec<(String, String)>)> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(anyhow!("playlist URL must start with http:// or https://"));
+    }
     let client = opts.build_client()?;
     let exe = ensure_ytdlp(&client).await?;
     let mut cmd = tokio::process::Command::new(exe);
@@ -5961,7 +6062,7 @@ pub async fn playlist_entries(url: &str, opts: &EngineOpts) -> Result<(String, V
     if let Some(p) = opts.effective_proxy(url) {
         cmd.arg("--proxy").arg(p);
     }
-    cmd.arg(url).stdin(std::process::Stdio::null());
+    cmd.arg("--").arg(url).stdin(std::process::Stdio::null());
     let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
         .await
         .map_err(|_| anyhow!("listing the playlist took too long"))??;
@@ -6046,11 +6147,16 @@ where
             .flatten();
         if let (Some(h), Some(latest)) = (have, latest_release_tag(client, "yt-dlp/yt-dlp").await) {
             if !version_older(&h, &latest) {
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = tokio::fs::write(ytdlp_checked_stamp(&dst), now_secs.to_string()).await;
                 return Ok(dst);
             }
         }
     }
-    match fetch_ytdlp_with_progress(client, &dst, &on_progress).await {
+    match fetch_ytdlp_with_progress(client, &dst, false, &on_progress).await {
         Ok(()) => Ok(dst),
         // A failed refresh must not cost us a working older copy.
         Err(_) if crate::platform::executable_file(&dst) => Ok(dst),
@@ -6063,6 +6169,7 @@ where
 async fn fetch_ytdlp_with_progress<F>(
     client: &reqwest::Client,
     dst: &std::path::Path,
+    force: bool,
     on_progress: &F,
 ) -> Result<()>
 where
@@ -6070,6 +6177,9 @@ where
 {
     static FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = FETCH.lock().await;
+    if !force && crate::platform::executable_file(dst) && !ytdlp_stale(dst).await {
+        return Ok(());
+    }
     if let Some(dir) = dst.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
@@ -6114,7 +6224,7 @@ where
 }
 
 async fn fetch_ytdlp(client: &reqwest::Client, dst: &std::path::Path) -> Result<()> {
-    fetch_ytdlp_with_progress(client, dst, &|_| {}).await
+    fetch_ytdlp_with_progress(client, dst, true, &|_| {}).await
 }
 
 /// What Settings shows about the YouTube helper, and the copy it would run.
@@ -6729,6 +6839,7 @@ pub async fn bootstrap_helpers_async<F>(force_update: bool, on_progress: F) -> V
 where
     F: Fn(String) + Send + Sync + 'static,
 {
+    #[cfg_attr(test, allow(unused_mut))]
     let mut summary = Vec::new();
     if !force_update && !auto_manage_helpers_enabled() {
         return summary;
@@ -6764,7 +6875,7 @@ where
             };
             if local.is_none() || !crate::platform::executable_file(&dst) {
                 let cb = std::sync::Arc::clone(&on_progress);
-                match fetch_ytdlp_with_progress(&client, &dst, &move |m| cb(m)).await {
+                match fetch_ytdlp_with_progress(&client, &dst, false, &move |m| cb(m)).await {
                     Ok(()) => {
                         let dst_c = dst.clone();
                         let ver = tokio::task::spawn_blocking(move || ytdlp_version(&dst_c))
@@ -6788,7 +6899,7 @@ where
                     did_online_check = true;
                     if version_older(&h, &latest) {
                         let cb = std::sync::Arc::clone(&on_progress);
-                        match fetch_ytdlp_with_progress(&client, &dst, &move |m| cb(m)).await {
+                        match fetch_ytdlp_with_progress(&client, &dst, true, &move |m| cb(m)).await {
                             Ok(()) => summary.push(format!("Updated yt-dlp {h} → {latest}")),
                             Err(e) => summary.push(format!("yt-dlp update deferred: {e:#}")),
                         }
@@ -6853,7 +6964,7 @@ where
             .is_some();
         if !has_rt {
             let cb = std::sync::Arc::clone(&on_progress);
-            match deno_install_async_with_progress(&client, move |m| cb(m)).await {
+            match deno_install_async_with_progress(&client, false, move |m| cb(m)).await {
                 Ok(_) => {
                     summary.push("Installed JS Runtime (Deno)".to_string());
                     did_online_check = true;
@@ -6876,7 +6987,7 @@ where
                     did_online_check = true;
                     if version_older(&h, &latest) {
                         let cb = std::sync::Arc::clone(&on_progress);
-                        match deno_install_async_with_progress(&client, move |m| cb(m)).await {
+                        match deno_install_async_with_progress(&client, true, move |m| cb(m)).await {
                             Ok(_) => summary.push(format!("Updated Deno → {latest}")),
                             Err(e) => summary.push(format!("Deno update deferred: {e:#}")),
                         }
@@ -7364,16 +7475,15 @@ async fn download_with_ytdlp(
     opts: &EngineOpts,
     shared: &Arc<SharedState>,
 ) -> Result<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(anyhow!("media URL must start with http:// or https://"));
+    }
     shared.external_helper.store(true, Ordering::SeqCst);
     shared.ytdlp_tried.store(true, Ordering::SeqCst);
     wait_if_paused(shared).await?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    // A file already sitting at the destination makes yt-dlp report
-    // "already downloaded" and exit without fetching anything. It is the
-    // user's file though: unless overwrite was chosen, save a numbered copy
-    // (as the progressive path does) instead of deleting it.
     let renamed;
     let dest: &PathBuf = if opts.allow_rename && dest.exists() && !opts.overwrite_existing {
         renamed = crate::model::conflict_free_dest(dest);
@@ -7381,8 +7491,12 @@ async fn download_with_ytdlp(
             mutex_guard(&shared.resolved_name).replace(name);
         }
         &renamed
-    } else {
+    } else if opts.overwrite_existing
+        || tokio::fs::metadata(dest).await.map(|m| m.len() == 0).unwrap_or(false)
+    {
         let _ = tokio::fs::remove_file(dest).await;
+        dest
+    } else {
         dest
     };
     let jar = write_cookie_jar(&opts.cookie, &cookie_domain(url)).await?;
@@ -7536,7 +7650,7 @@ async fn download_with_ytdlp(
             cmd.arg("--convert-subs").arg("srt");
         }
     }
-    cmd.arg(url);
+    cmd.arg("--").arg(url);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -7693,29 +7807,35 @@ async fn download_with_ytdlp(
         }
         return Err(anyhow!(msg));
     }
-    // Postprocessing can change the extension. Only the exact file reported
-    // by this run, with the expected stem and directory, may be promoted.
-    if !dest.is_file() {
-        if let Some(path)=final_path.filter(|p| valid_ytdlp_output(p,dest)) {
-            tokio::fs::rename(path,dest).await?;
+    // Postprocessing can change the extension. For audio-only extraction, keep
+    // the real container extension (e.g. .mp3/.m4a/.opus) when renaming is
+    // allowed instead of forcing an .mp4 filename onto an audio file.
+    let mut actual_dest = dest.clone();
+    if audio_only && opts.allow_rename {
+        if let Some(path) = final_path.filter(|p| valid_ytdlp_output(p, dest)) {
+            if let Some(name) = path.file_name().map(|s| s.to_string_lossy().to_string()) {
+                mutex_guard(&shared.resolved_name).replace(name);
+            }
+            actual_dest = path;
+        }
+    } else if !dest.is_file() {
+        if let Some(path) = final_path.filter(|p| valid_ytdlp_output(p, dest)) {
+            tokio::fs::rename(path, dest).await?;
         }
     }
-    let len = tokio::fs::metadata(dest).await.map(|m| m.len()).unwrap_or(0);
+    let len = tokio::fs::metadata(&actual_dest).await.map(|m| m.len()).unwrap_or(0);
     if len == 0 {
         return Err(anyhow!("yt-dlp finished without writing a file"));
     }
     if vimeo_needs_audio(url) {
-        verify_vimeo_audio(dest).await?;
+        verify_vimeo_audio(&actual_dest).await?;
     }
     shared.downloaded.store(len, Ordering::SeqCst);
     shared.total.store(len, Ordering::SeqCst);
     shared.has_total.store(true, Ordering::SeqCst);
     shared.frag_count.store(0, Ordering::SeqCst);
-    tidy_parts_dir(dest);
-    // The file on disk is the ground truth: read its frame size back and, when
-    // the video could not meet the menu cap, say so instead of letting a
-    // 360p result pass for the 720p the user asked for.
-    if let Some(r) = ffprobe_resolution(&dest).await {
+    tidy_parts_dir(&actual_dest);
+    if let Some(r) = ffprobe_resolution(&actual_dest).await {
         if let Some(asked) = quality_cap(&opts.quality_pref) {
             if let Some(got) = resolution_height(&r) {
                 if got < asked {
@@ -8512,7 +8632,24 @@ async fn dash_fetch_blob(
             Ok(resp) => match resp.error_for_status() {
                 Ok(r) => {
                     let expect = r.content_length();
-                    let body = r.bytes().await.map_err(|e| anyhow!("segment network: {e}"))?;
+                    let read_timeout = std::time::Duration::from_secs(opts.timeout_secs.max(15));
+                    let body = match tokio::time::timeout(read_timeout, r.bytes()).await {
+                        Ok(Ok(b)) => b,
+                        Ok(Err(e)) => {
+                            if attempt >= max_retries {
+                                return Err(anyhow!("segment network: {e}"));
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(1 << attempt.min(4))).await;
+                            continue;
+                        }
+                        Err(_) => {
+                            if attempt >= max_retries {
+                                return Err(anyhow!("segment stalled (no data for {}s)", read_timeout.as_secs()));
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(1 << attempt.min(4))).await;
+                            continue;
+                        }
+                    };
                     // Same clean-but-short guard as HLS segments.
                     if let Some(n) = expect {
                         if body.len() as u64 != n {
@@ -8675,6 +8812,10 @@ pub async fn download_dash(
     opts: EngineOpts,
     shared: Arc<SharedState>,
 ) -> Result<()> {
+    let _job = claim_dest_job(&dest).ok_or_else(|| {
+        anyhow!("this destination is already downloading elsewhere — wait for it or remove the duplicate queue entry")
+    })?;
+    let prev_resolved = mutex_guard(&shared.resolved_name).clone();
     match download_dash_native(manifest_url, dest.clone(), connections, opts.clone(), shared.clone()).await {
         Ok(()) => Ok(()),
         Err(e) => {
@@ -8688,9 +8829,16 @@ pub async fn download_dash(
                     let sh_p = Arc::clone(&shared);
                     if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
                         job_log(&opts.log_key, format!("native DASH fallback to yt-dlp: {e:#}"));
+                        *mutex_guard(&shared.resolved_name) = prev_resolved;
                         reset_counters(&shared);
-                        if let Ok(()) = download_with_ytdlp(&exe, manifest_url, &dest, connections, &opts, &shared).await {
-                            return Ok(());
+                        match download_with_ytdlp(&exe, manifest_url, &dest, connections, &opts, &shared).await {
+                            Ok(()) => return Ok(()),
+                            Err(y_err) => {
+                                if shared.cancelled.load(Ordering::SeqCst) || y_err.to_string() == "cancelled" {
+                                    return Err(y_err);
+                                }
+                                return Err(anyhow!("{e:#} (yt-dlp fallback: {y_err:#})"));
+                            }
                         }
                     }
                 }

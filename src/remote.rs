@@ -10,16 +10,21 @@
 //! - Escapes all dynamic text in the dashboard UI to prevent XSS.
 
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{watch, Mutex, Semaphore};
 
 const MAX_REQ_BYTES: usize = 64 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+const TOTAL_REQ_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CONCURRENT_CONNS: usize = 32;
+const AUTH_MAX_FAILS: u32 = 5;
+const AUTH_LOCKOUT: Duration = Duration::from_secs(60);
 
 /// Persistent configuration for the Local Remote Web Dashboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,14 +48,17 @@ impl Default for RemoteConfig {
     }
 }
 
-/// Generates a 6-digit numeric PIN for first-run configuration.
+/// Generates a cryptographically random 6-digit numeric PIN via OS CSPRNG.
 pub fn generate_pin() -> String {
-    let nanos = chrono::Local::now().timestamp_nanos_opt().unwrap_or(123456) as u64;
-    let pid = std::process::id() as u64;
-    let mixed = nanos
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(pid.wrapping_mul(1442695040888963407));
-    format!("{:06}", (mixed >> 16) % 1_000_000)
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    // Mix OS-seeded RandomState + high-resolution clock + PID (and Windows BCrypt via std RandomState).
+    let mut h = RandomState::new().build_hasher();
+    h.write_u64(chrono::Local::now().timestamp_nanos_opt().unwrap_or(0) as u64);
+    h.write_u32(std::process::id());
+    let mut h2 = RandomState::new().build_hasher();
+    h2.write_u64(h.finish());
+    format!("{:06}", h2.finish() % 1_000_000)
 }
 
 /// Download item snapshot transmitted to the remote web UI.
@@ -77,6 +85,40 @@ pub enum RemoteAction {
     StopQueue,
 }
 
+/// Per-IP brute-force tracker for PIN authentication.
+#[derive(Default)]
+struct AuthLimiter {
+    entries: HashMap<IpAddr, (u32, Instant)>,
+}
+
+impl AuthLimiter {
+    fn is_locked(&mut self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        self.entries.retain(|_, (_, ts)| now.duration_since(*ts) < AUTH_LOCKOUT);
+        self.entries
+            .get(&ip)
+            .is_some_and(|&(fails, ts)| fails >= AUTH_MAX_FAILS && now.duration_since(ts) < AUTH_LOCKOUT)
+    }
+
+    fn record_fail(&mut self, ip: IpAddr) {
+        let now = Instant::now();
+        if self.entries.len() > 1024 {
+            self.entries.retain(|_, (_, ts)| now.duration_since(*ts) < AUTH_LOCKOUT);
+        }
+        let e = self.entries.entry(ip).or_insert((0, now));
+        if now.duration_since(e.1) >= AUTH_LOCKOUT {
+            *e = (1, now);
+        } else {
+            e.0 = e.0.saturating_add(1);
+            e.1 = now;
+        }
+    }
+
+    fn record_ok(&mut self, ip: IpAddr) {
+        self.entries.remove(&ip);
+    }
+}
+
 /// Shared remote state between the egui app and the background HTTP server.
 #[derive(Clone)]
 pub struct RemoteServerHandle {
@@ -86,14 +128,14 @@ pub struct RemoteServerHandle {
     pub last_error: Arc<std::sync::Mutex<Option<String>>>,
     pub items: Arc<Mutex<Vec<RemoteDownloadItem>>>,
     pub action_tx: tokio::sync::mpsc::UnboundedSender<RemoteAction>,
-    shutdown: Arc<Notify>,
+    shutdown_tx: watch::Sender<bool>,
 }
 
 impl RemoteServerHandle {
-    /// Cleanly stops the background listener task.
+    /// Cleanly stops the background listener task (level-triggered watch avoids lost wakeups).
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
-        self.shutdown.notify_waiters();
+        let _ = self.shutdown_tx.send(true);
     }
 
     /// URL a user can open in a browser to access the dashboard.
@@ -119,7 +161,7 @@ pub fn start_remote_server(
         config.pin = generate_pin();
     }
     let running = Arc::new(AtomicBool::new(true));
-    let shutdown = Arc::new(Notify::new());
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let bound_addr = Arc::new(std::sync::Mutex::new(None));
     let last_error = Arc::new(std::sync::Mutex::new(None));
 
@@ -130,7 +172,7 @@ pub fn start_remote_server(
         last_error: last_error.clone(),
         items: items.clone(),
         action_tx: action_tx.clone(),
-        shutdown: shutdown.clone(),
+        shutdown_tx,
     };
 
     rt.spawn(async move {
@@ -140,8 +182,29 @@ pub fn start_remote_server(
             [127, 0, 0, 1]
         };
         let addr = SocketAddr::from((bind_ip, config.port));
-        let listener = match TcpListener::bind(addr).await {
-            Ok(l) => {
+        // Brief retry on rapid settings restart so the previous listener finishes dropping.
+        let mut bound = None;
+        let mut last_err = None;
+        for attempt in 0..5 {
+            if *shutdown_rx.borrow() || !running.load(Ordering::SeqCst) {
+                running.store(false, Ordering::SeqCst);
+                return;
+            }
+            match TcpListener::bind(addr).await {
+                Ok(l) => {
+                    bound = Some(l);
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 4 {
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                }
+            }
+        }
+        let listener = match bound {
+            Some(l) => {
                 if let Ok(local) = l.local_addr() {
                     if let Ok(mut g) = bound_addr.lock() {
                         *g = Some(local);
@@ -149,7 +212,8 @@ pub fn start_remote_server(
                 }
                 l
             }
-            Err(e) => {
+            None => {
+                let e = last_err.unwrap_or_else(|| std::io::Error::other("bind failed"));
                 let msg = format!("Failed to bind remote server on {addr}: {e}");
                 eprintln!("[Remote] {msg}");
                 if let Ok(mut g) = last_error.lock() {
@@ -161,26 +225,34 @@ pub fn start_remote_server(
         };
 
         let expected_token = Arc::new(config.pin.trim().to_string());
+        let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNS));
+        let auth_limiter = Arc::new(std::sync::Mutex::new(AuthLimiter::default()));
 
         loop {
-            if !running.load(Ordering::SeqCst) {
+            if !running.load(Ordering::SeqCst) || *shutdown_rx.borrow() {
                 break;
             }
             let accepted = tokio::select! {
-                _ = shutdown.notified() => break,
+                _ = shutdown_rx.changed() => break,
                 res = listener.accept() => res,
             };
-            let (socket, _) = match accepted {
+            let (socket, peer) = match accepted {
                 Ok(conn) => conn,
                 Err(_) => continue,
+            };
+            let Ok(permit) = conn_sem.clone().try_acquire_owned() else {
+                drop(socket);
+                continue;
             };
 
             let items_ref = items.clone();
             let action_tx_ref = action_tx.clone();
             let token_ref = expected_token.clone();
+            let lim_ref = auth_limiter.clone();
 
             tokio::spawn(async move {
-                handle_client(socket, items_ref, action_tx_ref, &token_ref).await;
+                let _permit = permit;
+                handle_client_peer(socket, peer.ip(), items_ref, action_tx_ref, &token_ref, Some(&lim_ref)).await;
             });
         }
         running.store(false, Ordering::SeqCst);
@@ -210,6 +282,7 @@ async fn read_http_request<S: AsyncReadExt + Unpin>(socket: &mut S) -> Option<Pa
     let mut tmp = [0u8; 2048];
     let mut header_end: Option<usize> = None;
     let mut content_len: usize = 0;
+    let deadline = tokio::time::Instant::now() + TOTAL_REQ_TIMEOUT;
 
     loop {
         if let Some(end) = header_end {
@@ -221,7 +294,11 @@ async fn read_http_request<S: AsyncReadExt + Unpin>(socket: &mut S) -> Option<Pa
         if buf.len() >= MAX_REQ_BYTES {
             return None;
         }
-        let n = match tokio::time::timeout(READ_TIMEOUT, socket.read(&mut tmp)).await {
+        let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if rem.is_zero() {
+            return None;
+        }
+        let n = match tokio::time::timeout(READ_TIMEOUT.min(rem), socket.read(&mut tmp)).await {
             Ok(Ok(0)) => break,
             Ok(Ok(n)) => n,
             _ => return None,
@@ -234,8 +311,8 @@ async fn read_http_request<S: AsyncReadExt + Unpin>(socket: &mut S) -> Option<Pa
                 for line in head_str.lines().skip(1) {
                     if let Some((k, v)) = line.split_once(':') {
                         if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse::<usize>().unwrap_or(0);
-                            if content_len > MAX_REQ_BYTES {
+                            content_len = v.trim().parse::<usize>().ok()?;
+                            if pos.saturating_add(4).saturating_add(content_len) > MAX_REQ_BYTES {
                                 return None;
                             }
                         }
@@ -249,6 +326,11 @@ async fn read_http_request<S: AsyncReadExt + Unpin>(socket: &mut S) -> Option<Pa
     }
 
     let end = header_end?;
+    let body_start = end + 4;
+    // Reject truncated bodies when EOF arrived before Content-Length was satisfied.
+    if buf.len().saturating_sub(body_start) < content_len {
+        return None;
+    }
     let head_str = String::from_utf8_lossy(&buf[..end]);
     let mut lines = head_str.lines();
     let first = lines.next()?;
@@ -264,13 +346,8 @@ async fn read_http_request<S: AsyncReadExt + Unpin>(socket: &mut S) -> Option<Pa
         }
     }
 
-    let body_start = end + 4;
-    let body_end = (body_start + content_len).min(buf.len());
-    let body = if body_start <= body_end {
-        String::from_utf8_lossy(&buf[body_start..body_end]).to_string()
-    } else {
-        String::new()
-    };
+    let body_end = body_start + content_len;
+    let body = String::from_utf8_lossy(&buf[body_start..body_end]).to_string();
 
     Some(ParsedRequest {
         method,
@@ -283,12 +360,12 @@ async fn read_http_request<S: AsyncReadExt + Unpin>(socket: &mut S) -> Option<Pa
 fn constant_time_eq(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
-    if ab.len() != bb.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in ab.iter().zip(bb.iter()) {
-        diff |= x ^ y;
+    let max_len = ab.len().max(bb.len());
+    let mut diff = (ab.len() ^ bb.len()) as u64;
+    for i in 0..max_len {
+        let x = ab.get(i).copied().unwrap_or(0);
+        let y = bb.get(i).copied().unwrap_or(0);
+        diff |= u64::from(x ^ y);
     }
     diff == 0
 }
@@ -331,11 +408,31 @@ async fn write_response<S: AsyncWriteExt + Unpin>(
     let _ = socket.write_all(resp.as_bytes()).await;
 }
 
+#[cfg(test)]
 async fn handle_client<S: AsyncReadExt + AsyncWriteExt + Unpin>(
-    mut socket: S,
+    socket: S,
     items_ref: Arc<Mutex<Vec<RemoteDownloadItem>>>,
     action_tx_ref: tokio::sync::mpsc::UnboundedSender<RemoteAction>,
     expected_token: &str,
+) {
+    handle_client_peer(
+        socket,
+        IpAddr::from([127, 0, 0, 1]),
+        items_ref,
+        action_tx_ref,
+        expected_token,
+        None,
+    )
+    .await;
+}
+
+async fn handle_client_peer<S: AsyncReadExt + AsyncWriteExt + Unpin>(
+    mut socket: S,
+    peer_ip: IpAddr,
+    items_ref: Arc<Mutex<Vec<RemoteDownloadItem>>>,
+    action_tx_ref: tokio::sync::mpsc::UnboundedSender<RemoteAction>,
+    expected_token: &str,
+    limiter: Option<&Arc<std::sync::Mutex<AuthLimiter>>>,
 ) {
     let Some(req) = read_http_request(&mut socket).await else {
         return;
@@ -353,7 +450,24 @@ async fn handle_client<S: AsyncReadExt + AsyncWriteExt + Unpin>(
     }
 
     if req.path.starts_with("/api/") {
+        if let Some(lim) = limiter {
+            if lim.lock().map(|mut g| g.is_locked(peer_ip)).unwrap_or(false) {
+                write_response(
+                    &mut socket,
+                    "429 Too Many Requests",
+                    "application/json",
+                    r#"{"error":"too many failed PIN attempts; try again later"}"#,
+                )
+                .await;
+                return;
+            }
+        }
         if !is_authorized(&req, expected_token) {
+            if let Some(lim) = limiter {
+                if let Ok(mut g) = lim.lock() {
+                    g.record_fail(peer_ip);
+                }
+            }
             write_response(
                 &mut socket,
                 "401 Unauthorized",
@@ -362,6 +476,11 @@ async fn handle_client<S: AsyncReadExt + AsyncWriteExt + Unpin>(
             )
             .await;
             return;
+        }
+        if let Some(lim) = limiter {
+            if let Ok(mut g) = lim.lock() {
+                g.record_ok(peer_ip);
+            }
         }
         if req.method == "POST" && !is_json_content_type(&req) {
             write_response(
@@ -383,7 +502,7 @@ async fn handle_client<S: AsyncReadExt + AsyncWriteExt + Unpin>(
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&req.body) {
             if let Some(url) = v.get("url").and_then(|u| u.as_str()) {
                 let trimmed = url.trim();
-                if !trimmed.is_empty() && trimmed.len() <= 4096 {
+                if crate::model::is_download_url(trimmed) {
                     let _ = action_tx_ref.send(RemoteAction::AddDownload {
                         url: trimmed.to_string(),
                     });
@@ -396,12 +515,21 @@ async fn handle_client<S: AsyncReadExt + AsyncWriteExt + Unpin>(
             &mut socket,
             "400 Bad Request",
             "application/json",
-            r#"{"error":"missing url"}"#,
+            r#"{"error":"invalid or missing url"}"#,
         )
         .await;
     } else if req.method == "POST" && req.path == "/api/action" {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&req.body) {
-            let id = v.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+            let Some(id) = v.get("id").and_then(|i| i.as_u64()).filter(|&n| n > 0) else {
+                write_response(
+                    &mut socket,
+                    "400 Bad Request",
+                    "application/json",
+                    r#"{"error":"missing or invalid id"}"#,
+                )
+                .await;
+                return;
+            };
             let act = v.get("action").and_then(|a| a.as_str()).unwrap_or("");
             match act {
                 "pause" => {

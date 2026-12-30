@@ -251,7 +251,7 @@ fn app_downloads() -> Vec<serde_json::Value> {
     let mut rows: Vec<&DownloadItem> = items.iter().collect();
     rows.sort_by(|a, b| b.id.cmp(&a.id));
     let active = |d: &&DownloadItem| matches!(d.status, Status::Downloading | Status::Queued | Status::Paused);
-    let mut out: Vec<&DownloadItem> = rows.iter().copied().filter(active).collect();
+    let mut out: Vec<&DownloadItem> = rows.iter().copied().filter(active).take(100).collect();
     out.extend(rows.iter().copied().filter(|d| !active(d)).take(15));
     out.into_iter()
         .map(|d| {
@@ -405,12 +405,29 @@ pub fn heartbeat_path() -> Option<std::path::PathBuf> {
 }
 
 /// Record that the extension sent a message / is actively connected right now.
+/// Throttled to at most once every 5s and locked to avoid multi-browser contention.
 pub fn record_extension_heartbeat() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST_WRITE_SECS: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let prev = LAST_WRITE_SECS.load(Ordering::Relaxed);
+    if prev > 0 && now.saturating_sub(prev) < 5 {
+        return;
+    }
+    if LAST_WRITE_SECS
+        .compare_exchange(prev, now, Ordering::SeqCst, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
     if let Some(path) = heartbeat_path() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let _guard = crate::model::fs_lock("ext_heartbeat");
+        if !_guard.owned() {
+            return;
+        }
         let data = serde_json::json!({
             "last_seen_secs": now,
         });
@@ -459,6 +476,9 @@ fn append_extension_note(text: &str) {
         return;
     }
     let _guard = crate::model::fs_lock("extension_notes");
+    if !_guard.owned() {
+        return;
+    }
     let mut lines: Vec<String> = std::fs::read_to_string(&path)
         .map(|s| s.lines().map(str::to_string).collect())
         .unwrap_or_default();
@@ -467,15 +487,17 @@ fn append_extension_note(text: &str) {
     }
     lines.push(line);
     let keep = lines.len().saturating_sub(50);
-    let _ = std::fs::write(&path, lines[keep..].join("
-") + "
-");
+    let body = lines[keep..].join("\n") + "\n";
+    let _ = crate::model::atomic_write(&path, body.as_bytes());
 }
 
 /// Take every pending note (the app shows them in its log).
 pub fn take_extension_notes() -> Vec<String> {
     let Some(path) = notes_path() else { return Vec::new() };
     let _guard = crate::model::fs_lock("extension_notes");
+    if !_guard.owned() {
+        return Vec::new();
+    }
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     if text.is_empty() {
         return Vec::new();
@@ -494,7 +516,7 @@ pub fn inbox_path() -> Option<std::path::PathBuf> {
 enum HostFrame {
     Eof,
     Bad(String),
-    Msg(Incoming),
+    Msg(Box<Incoming>),
 }
 
 fn read_message() -> HostFrame {
@@ -510,22 +532,16 @@ fn read_message() -> HostFrame {
         return HostFrame::Eof; // clean close
     }
     if len > 4 * 1024 * 1024 {
-        // Bigger than any real request. The length itself is valid framing,
-        // so skip exactly that many bytes and keep serving: exiting dropped
-        // every later capture on this port. Only a stream that ends early
-        // (a corrupt prefix) closes the host.
-        let skipped = std::io::copy(&mut std::io::stdin().take(len as u64), &mut std::io::sink());
-        return match skipped {
-            Ok(n) if n == len as u64 => HostFrame::Bad(format!("message too large ({len} bytes)")),
-            _ => HostFrame::Eof,
-        };
+        // Oversized or corrupt framing prefix: close cleanly rather than blocking
+        // forever trying to drain up to 4 GiB from stdin.
+        return HostFrame::Eof;
     }
     let mut buf = vec![0u8; len];
     if std::io::stdin().read_exact(&mut buf).is_err() {
         return HostFrame::Eof;
     }
     match serde_json::from_slice::<Incoming>(&buf) {
-        Ok(m) => HostFrame::Msg(m),
+        Ok(m) => HostFrame::Msg(Box::new(m)),
         Err(e) => HostFrame::Bad(format!("bad message: {e}")),
     }
 }
@@ -545,7 +561,17 @@ fn write_message(reply: &Reply) {
 }
 
 fn write_value(v: &serde_json::Value) {
-    if let Ok(data) = serde_json::to_vec(v) {
+    // Chrome/Edge/Firefox native messaging enforces a hard 1 MiB host-to-browser limit.
+    const MAX_NATIVE_OUT: usize = 950 * 1024;
+    if let Ok(mut data) = serde_json::to_vec(v) {
+        if data.len() > MAX_NATIVE_OUT {
+            let fallback = serde_json::json!({
+                "type": "error",
+                "error": "response exceeded native messaging size limit",
+                "rid": v.get("rid").cloned().unwrap_or(serde_json::Value::Null)
+            });
+            data = serde_json::to_vec(&fallback).unwrap_or_default();
+        }
         let len = (data.len() as u32).to_le_bytes();
         let _g = OUT.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = std::io::stdout();
@@ -843,9 +869,12 @@ fn queue_download(msg: &Incoming) -> Result<bool, String> {
         audio_expected: msg.audio_expected,
         browser: msg.browser.clone().and_then(|b| b.sanitized()),
     };
-    // Same URL re-captured: refresh metadata instead of ignoring it (the
-    // filename/referer/cookie may be corrected this time).
-    let is_new = match items.iter_mut().find(|i| i.url == url) {
+    // Same URL + quality re-captured: refresh metadata instead of duplicating.
+    // Different quality on the same URL counts as a new capture so confirm pops.
+    let is_new = match items
+        .iter_mut()
+        .find(|i| i.url == url && i.quality == fresh.quality)
+    {
         Some(existing) => {
             *existing = fresh;
             false
@@ -874,10 +903,18 @@ fn spawn_confirm(msg: &Incoming) {
     let Ok(exe) = crate::platform::launch_path() else {
         return;
     };
+    // Sanitize CLI flag values so untrusted strings starting with "--" cannot smuggle flags.
+    let safe_val = |s: String| -> String {
+        if s.starts_with('-') {
+            format!("_{s}")
+        } else {
+            s
+        }
+    };
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("--confirm-download").arg("--url").arg(&url);
     if let Some(f) = msg.filename.clone().filter(|s| !s.trim().is_empty()) {
-        cmd.arg("--filename").arg(f);
+        cmd.arg("--filename").arg(safe_val(f));
     }
     // The engine reads this as both the Referer and "the page the media came
     // from" (YouTube fresh-link retry, social page fallback), so the page
@@ -897,7 +934,7 @@ fn spawn_confirm(msg: &Incoming) {
     }
     // The dialog claims credentials from the owner-only inbox.
     if let Some(m) = msg.mime.clone().filter(|s| !s.trim().is_empty()) {
-        cmd.arg("--mime").arg(m);
+        cmd.arg("--mime").arg(safe_val(m));
     }
     if let Some(s) = msg.size.filter(|s| *s > 0) {
         cmd.arg("--size").arg(s.to_string());
@@ -905,11 +942,11 @@ fn spawn_confirm(msg: &Incoming) {
     if let Some(p) = msg.pair_url.clone().filter(|s| s.starts_with("http")) {
         cmd.arg("--pair-url").arg(p);
         if let Some(m) = msg.pair_mime.clone().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--pair-mime").arg(m);
+            cmd.arg("--pair-mime").arg(safe_val(m));
         }
     }
     if let Some(q) = msg.quality.clone().filter(|s| !s.trim().is_empty()) {
-        cmd.arg("--quality").arg(q);
+        cmd.arg("--quality").arg(safe_val(q));
     }
     if msg.audio_expected { cmd.arg("--expect-audio"); }
     if let Some(d) = msg.dur.filter(|s| *s > 0) {
@@ -922,6 +959,7 @@ fn spawn_confirm(msg: &Incoming) {
 pub fn run() -> eframe::Result<()> {
     // Keep stderr quiet; any panic text would corrupt the pipe (stdout stays clean).
     loop {
+        *CURRENT_RID.lock().unwrap_or_else(|e| e.into_inner()) = None;
         match read_message() {
             HostFrame::Eof => break,
             HostFrame::Bad(e) => {
@@ -929,6 +967,7 @@ pub fn run() -> eframe::Result<()> {
                 continue;
             }
             HostFrame::Msg(msg) => {
+                let msg = *msg;
                 record_extension_heartbeat();
                 *CURRENT_RID.lock().unwrap_or_else(|e| e.into_inner()) = msg.rid;
             match msg.kind.as_str() {
@@ -986,18 +1025,17 @@ pub fn run() -> eframe::Result<()> {
             }
             "download" => {
                 let url = msg.url.clone().unwrap_or_default();
-                let ok = url.starts_with("http://") || url.starts_with("https://");
-                if !ok {
-                    write_message(&Reply::err("need http/https url"));
-                    continue;
-                }
-                // Blob/media-source URLs are not directly downloadable by the
-                // engine — reject loudly so the extension can fall back to the
-                // page URL instead of queueing a dead link.
+                // Blob/media-source URLs are checked first so the extension gets the
+                // explicit signal to fall back to the page URL.
                 if url.starts_with("blob:") {
                     write_message(&Reply::err(
                         "blob: URLs need the page URL — send the page link instead",
                     ));
+                    continue;
+                }
+                let ok = url.starts_with("http://") || url.starts_with("https://");
+                if !ok {
+                    write_message(&Reply::err("need http/https url"));
                     continue;
                 }
                 match queue_download(&msg) {

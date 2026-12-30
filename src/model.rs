@@ -677,27 +677,46 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&raw).into_owned()
 }
 
+/// True for remote torrent URLs (`magnet:?` or `http(s)://.../*.torrent`).
+/// Never accepts arbitrary local/UNC filesystem paths or `javascript:` strings.
 pub fn is_torrent(s: &str) -> bool {
     let t = s.trim();
-    t.starts_with("magnet:?")
-        || t.ends_with(".torrent")
-        || t.contains(".torrent?")
-        || (t.ends_with(".torrent") && std::path::Path::new(t).exists())
+    if t.starts_with("magnet:?") {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    if low.starts_with("http://") || low.starts_with("https://") {
+        let path = low.split(['?', '#']).next().unwrap_or("");
+        return path.ends_with(".torrent");
+    }
+    false
+}
+
+/// True for a user-selected local `.torrent` file on disk (blocks Windows UNC `\\` paths).
+pub fn is_local_torrent_file(s: &str) -> bool {
+    let t = s.trim();
+    if t.starts_with(r"\\") || t.starts_with("//") {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    low.ends_with(".torrent") && std::path::Path::new(t).is_file()
 }
 
 pub fn is_download_url(s: &str) -> bool {
     let t = s.trim();
-    if is_torrent(t) {
+    if t.is_empty() || t.len() > 16384 || t.contains(char::is_whitespace) {
+        return false;
+    }
+    if t.starts_with("magnet:?") {
         return true;
     }
     // FTPS: `ftps://` (implicit on 990, else explicit) and `ftpes://`.
-    (t.starts_with("http://")
-        || t.starts_with("https://")
-        || t.starts_with("ftp://")
-        || t.starts_with("ftps://")
-        || t.starts_with("ftpes://"))
-        && t.len() < 4096
-        && !t.contains(' ')
+    let low = t.to_ascii_lowercase();
+    low.starts_with("http://")
+        || low.starts_with("https://")
+        || low.starts_with("ftp://")
+        || low.starts_with("ftps://")
+        || low.starts_with("ftpes://")
 }
 
 /// Public product name shown everywhere in the UI.
