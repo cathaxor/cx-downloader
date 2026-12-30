@@ -27,6 +27,7 @@ impl PrimaryBrowser {
         }
     }
 
+    #[allow(dead_code)]
     pub fn key(self) -> &'static str {
         match self {
             Self::Chrome => "chrome",

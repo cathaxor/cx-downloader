@@ -1,4 +1,15 @@
-# CX Downloader 1.3.0 — Unlimited Downloads, Universal Smooth Video & Portable Release
+# CX Downloader 1.3.1 — Verified Windows Setup Installer, Unlimited Downloads & Universal Smooth Video
+
+## What's new in 1.3.1
+
+**Hardened All-in-One Windows Setup Installer (`CXDownloader-Setup-1.3.1.exe`)**
+- **Verified Embedded Payload Priority**: Standalone `CXDownloader-Setup-1.3.1.exe` now always installs its verified embedded `cx-downloader.exe`, local `browser-extension`, and offline-ready `yt-dlp.exe` payloads first instead of accidentally picking up stale files sitting in `Downloads`.
+- **Standalone Firefox MV3 Manifest Support**: Embedded `manifest-firefox.json` directly into `cx-installer` so `browser-extension-firefox/` is staged with a valid Gecko MV3 manifest even when `Setup.exe` is run completely standalone.
+- **Zero-Lock Upgrades & Complete Shortcuts**: Added 3× antivirus-lock retry + `.dcold` atomic swap in `safe_replace_file` (also used for `uninstall.exe`), set `WorkingDirectory` on Desktop & Start Menu shortcuts, synced stage-by-stage progress reporting, removed all Chrome Web Store registry clutter, and verified end-to-end extension staging & replacement with isolated installer unit tests.
+
+---
+
+## Included from 1.3.0 — Unlimited Downloads & Universal Smooth Video
 
 ## What's new in 1.3.0
 

@@ -16,15 +16,15 @@ yt-dlp, and an extension that works with the app — or on its own.
 
 <br>
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows-00e5ff?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00yIDQuMmw4LjUtMS4ydjguNEgyek0xMS42IDIuOUwyMiAxLjV2OS45SDExLjZ6TTIgMTIuNmg4LjVWMjFMMiAxOS44ek0xMS42IDEyLjZIMjJ2OS45bC0xMC40LTEuNHonLz48L3N2Zz4=)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.0/CXDownloader-1.3.0-windows-x64.zip)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%20Setup-00e5ff?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nd2hpdGUnIGQ9J00yIDQuMmw4LjUtMS4ydjguNEgyek0xMS42IDIuOUwyMiAxLjV2OS45SDExLjZ6TTIgMTIuNmg4LjVWMjFMMiAxOS44ek0xMS42IDEyLjZIMjJ2OS45bC0xMC40LTEuNHonLz48L3N2Zz4=)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.1/CXDownloader-Setup-1.3.1.exe)
 &nbsp;
-[![Download for macOS](https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.0/CXDownloader-1.3.0-macos-Universal.zip)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.1/CXDownloader-1.3.1-macos-Universal.zip)
 &nbsp;
-[![Download for Linux](https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/tag/v1.3.0)
+[![Download for Linux](https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/tag/v1.3.1)
 
-[![Chrome / Edge extension](https://img.shields.io/badge/Extension-Chrome%20%2F%20Edge-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.0/CXDownloader-Extension-Chrome-Edge-1.3.0.zip)
+[![Chrome / Edge extension](https://img.shields.io/badge/Extension-Chrome%20%2F%20Edge-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.1/CXDownloader-Extension-Chrome-Edge-1.3.1.zip)
 &nbsp;
-[![Firefox extension](https://img.shields.io/badge/Extension-Firefox-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.0/CXDownloader-Firefox-1.3.0.xpi)
+[![Firefox extension](https://img.shields.io/badge/Extension-Firefox-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://github.com/cathaxor/cx-downloader/releases/download/v1.3.1/CXDownloader-Firefox-1.3.1.xpi)
 
 <sub>Windows 10/11 · macOS 12+ (Apple Silicon & Intel) · Linux x86-64 (DEB, RPM, AppImage) · <a href="https://github.com/cathaxor/cx-downloader/releases">all releases</a></sub>
 
@@ -36,10 +36,10 @@ yt-dlp, and an extension that works with the app — or on its own.
 
 ---
 
-## ✨ What's new in 1.3.0 — Unlimited Downloads, Universal Smooth Video & Zero-Setup Portable App
+## ✨ What's new in 1.3.1 — Verified Standalone Setup, Unlimited Downloads & Universal Smooth Video
 
-- **Zero-Setup Portable App (Setup Wizard Removed)**: Removed the separate `CXDownloader-Setup` installer binary and all Chrome Web Store upload requirements — simply extract `CXDownloader-1.3.0-windows-x64.zip` and double-click `cx-downloader.exe` with pre-bundled `bin/yt-dlp.exe` and local browser extensions ready to use.
-- **Universal Smooth Video Engine (1,800+ Sites, HLS/DASH, 8K)**: Automatic `yt-dlp` + `FFmpeg` + `Deno` routing and universal fallback for YouTube, Facebook Watch/Reels/Share, Instagram, TikTok, X/Twitter, Reddit, Vimeo, Twitch, Dailymotion, Bilibili, Rumble, Kick, SoundCloud, Bandcamp, Pinterest, Threads, Odysee, Streamable, VK, OK.ru, Rutube, Loom, Douyin, Niconico, complex HLS/DASH streams (lifted 2,000-segment & 8-key caps), resumable `--continue` video transfers, 15x fragment retries, up to 16 concurrent fragments, and uncapped playlists!
+- **Verified Standalone Windows Setup (`CXDownloader-Setup-1.3.1.exe`)**: All-in-one installer embedding `cx-downloader.exe`, offline-ready `yt-dlp.exe`, and both local Chromium + Firefox MV3 extensions (no Chrome Web Store upload needed). Always prioritizes verified embedded payloads over stray Downloads files, auto-closes running app instances with antivirus-lock retry, sets shortcut `WorkingDirectory`, auto-installs missing `FFmpeg` + `Deno`, and launches 1-click primary browser extension setup right from the Finish screen.
+- **Universal Smooth Video Engine (1,800+ Sites, HLS/DASH, 4K/8K)**: Automatic `yt-dlp` + `FFmpeg` + `Deno` routing and universal fallback for YouTube, Facebook Watch/Reels/Share, Instagram, TikTok, X/Twitter, Reddit, Vimeo, Twitch, Dailymotion, Bilibili, Rumble, Kick, SoundCloud, Bandcamp, Pinterest, Threads, Odysee, Streamable, VK, OK.ru, Rutube, Loom, Douyin, Niconico, complex HLS/DASH streams (lifted 2,000-segment & 8-key caps), resumable `--continue` video transfers, 15× fragment retries, up to 16 concurrent fragments, and uncapped playlists!
 - **Zero Artificial File Download Limitations**: Captures **ALL file types and ALL file sizes** (`minSizeKB: 0` default, fixing the `0 || 100` bug), automatic cross-host CDN redirect recovery without leaking credentials, up to **64 parallel connections**, up to **64 concurrent downloads**, **unlimited speed** (slider up to 250 MB/s), up to **100 retries** & **3,600s timeout**, 16 KB presigned URL support, expanded file format categorization & MIME detection, and direct `.html` file download support.
 - **Silky-Smooth Extension UI & Zero-Conflict VPN Isolation**: Fluent Slate Dark/Light popup & glassmorphic in-page video bar, zero `"proxy"` permission conflicts with VPN extensions, opt-in `"downloads.ui"`, and 1-click local primary-browser setup from `Settings → Browser Integration`.
 - **Universal Low-Power & Zero-GPU Support**: DirectX 12 (`wgpu`) integrated-GPU priority, automatic Microsoft WARP CPU fallback on old/no-GPU PCs, and 1-click **CPU Software Rendering (0% GPU)** in Settings.
@@ -94,6 +94,8 @@ Full notes: [RELEASE-NOTES.md](RELEASE-NOTES.md).
       <p><b>Settings → Pro Tools</b> — PIN-protected Remote Web Dashboard, Debrid Unrestrictor, and RSS Auto-Downloader.</p>
     </td>
     <td width="45%" valign="top">
+      <img src="docs/screenshot-installer.png" alt="CX Downloader Setup Wizard for Windows">
+      <p><b>Windows Setup Wizard</b> — guided 1-click installation with bundled yt-dlp, shortcuts, and local browser integration.</p>
       <img src="docs/screenshot-download-complete.png" alt="Download complete dialog">
       <p><b>Done</b> — open the file, open it with another app, or show its folder.</p>
     </td>
@@ -178,16 +180,17 @@ let done = downloadcraft_engine::Downloader::new(reqwest::Client::new())
 
 | Platform | Download | How |
 |---|---|---|
-| **Windows 10/11** | `CXDownloader-1.3.0-windows-x64.zip` | Extract and double-click `cx-downloader.exe` (fully portable, zero setup required). |
-| **macOS 12+** | `CXDownloader-1.3.0-macos-Universal.zip` | Move *CX Downloader.app* to Applications (development build, not notarized — right-click → Open the first time). |
-| **Ubuntu / Debian / Mint** | `cx-downloader_1.3.0_amd64.deb` | `sudo apt install ./cx-downloader_1.3.0_amd64.deb` |
-| **Fedora** | `cx-downloader-1.3.0-1.x86_64.rpm` | `sudo dnf install ./cx-downloader-1.3.0-1.x86_64.rpm` |
-| **Other Linux** | `CXDownloader-1.3.0-x86_64.AppImage` | Make it executable and open it. |
+| **Windows 10/11 (Recommended)** | `CXDownloader-Setup-1.3.1.exe` | Run the 1-click GUI Setup Wizard (embeds app, `yt-dlp.exe`, and local browser extensions; auto-installs missing `FFmpeg` & `Deno`). |
+| **Windows 10/11 (Portable)** | `CXDownloader-1.3.1-windows-x64.zip` | Extract anywhere and double-click `cx-downloader.exe` (no installation needed). |
+| **macOS 12+** | `CXDownloader-1.3.1-macos-Universal.zip` | Move *CX Downloader.app* to Applications (development build, not notarized — right-click → Open the first time). |
+| **Ubuntu / Debian / Mint** | `cx-downloader_1.3.1_amd64.deb` | `sudo apt install ./cx-downloader_1.3.1_amd64.deb` |
+| **Fedora** | `cx-downloader-1.3.1-1.x86_64.rpm` | `sudo dnf install ./cx-downloader-1.3.1-1.x86_64.rpm` |
+| **Other Linux** | `CXDownloader-1.3.1-x86_64.AppImage` | Make it executable and open it. |
 
-**Browser extension (local — no Web Store required)**
-1. **Chrome / Edge / Brave / Opera / Vivaldi:** Open CX Downloader → **Settings → Browser Integration** → click **Install Extension**, OR open `chrome://extensions`, turn on *Developer mode*, and drag the included `browser-extension` folder onto the page (or **Load unpacked**).
+**Browser extension (local — no Chrome Web Store required)**
+1. **Chrome / Edge / Brave / Opera / Vivaldi:** Setup automatically opens your primary browser's Extensions page and highlights the local `browser-extension` folder — turn on *Developer mode* and drag the folder in (or open CX Downloader → **Settings → Browser Integration** → **Install Extension**).
 2. **Firefox:** open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → pick
-   `CXDownloader-Firefox-1.3.0.xpi`.
+   `CXDownloader-Firefox-1.3.1.xpi` (or `browser-extension-firefox\manifest.json`).
 
 Your queue and settings live in `%APPDATA%\cx_downloader` (Windows) and carry over automatically from older versions.
 
