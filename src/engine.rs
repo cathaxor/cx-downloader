@@ -385,7 +385,7 @@ impl Default for EngineOpts {
         Self {
             speed_limit_bps: 0,
             timeout_secs: 60,
-            max_retries: 5,
+            max_retries: 10,
             user_agent: String::new(),
             referer: String::new(),
             cookie: String::new(),
@@ -523,11 +523,11 @@ impl EngineOpts {
         // follow a redirect to any host. Refuse redirects that leave the
         // captured site instead (the browser already resolved its own).
         let redirect = match self.captured_headers.headers.is_empty() {
-            true => reqwest::redirect::Policy::limited(10),
+            true => reqwest::redirect::Policy::limited(25),
             false => {
                 let site = self.captured_headers.site.clone();
                 reqwest::redirect::Policy::custom(move |attempt| {
-                    if attempt.previous().len() >= 10 {
+                    if attempt.previous().len() >= 25 {
                         attempt.error("too many redirects")
                     } else if site_of_url(attempt.url().as_str()).as_deref() != Some(site.as_str()) {
                         attempt.error("redirected to another site while carrying captured browser headers; capture the video again from its page")
@@ -1166,6 +1166,61 @@ pub(crate) fn social_video_page(raw: &str) -> bool {
         "v.redd.it" => parts.len() == 1 && id(&parts[0]),
         _ => false,
     }
+}
+
+/// Popular video/audio streaming pages that yt-dlp handles cleanly with full HD
+/// video + audio merging instead of fragile HTML scraping.
+pub(crate) fn ytdlp_direct_site(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else { return false };
+    if !matches!(u.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .or_else(|| host.strip_prefix("mobile."))
+        .unwrap_or(&host)
+        .to_string();
+    let path = u.path().to_ascii_lowercase();
+    match host.as_str() {
+        "facebook.com" | "fb.com" => {
+            path.contains("/reel")
+                || path.contains("/watch")
+                || path.contains("/videos")
+                || path.starts_with("/share/v/")
+                || path.starts_with("/share/r/")
+        }
+        "fb.watch" => path.len() > 1,
+        "twitch.tv" | "clips.twitch.tv" => {
+            host == "clips.twitch.tv" || path.starts_with("/videos/") || path.contains("/clip/")
+        }
+        "dailymotion.com" | "dai.ly" => host == "dai.ly" || path.starts_with("/video/"),
+        "bilibili.com" | "bilibili.tv" => path.contains("/video/") || path.contains("/play/"),
+        "rumble.com" => path.starts_with("/v"),
+        "kick.com" => path.contains("/video/") || path.contains("/clip/"),
+        "soundcloud.com" => path.split('/').filter(|s| !s.is_empty()).count() >= 2,
+        "bandcamp.com" => path.starts_with("/track/") || path.starts_with("/album/"),
+        "pinterest.com" | "pin.it" => host == "pin.it" || path.starts_with("/pin/"),
+        "threads.net" => path.contains("/post/"),
+        "odysee.com" | "streamable.com" | "loom.com" | "bitchute.com" | "rutube.ru"
+        | "nicovideo.jp" | "douyin.com" | "medal.tv" | "mixcloud.com" | "ted.com" => {
+            path.len() > 1
+        }
+        "vk.com" | "vkvideo.ru" => path.contains("/video") || path.contains("/clip"),
+        "ok.ru" => path.starts_with("/video/"),
+        _ if host.ends_with(".bandcamp.com") => path.starts_with("/track/") || path.starts_with("/album/"),
+        _ => false,
+    }
+}
+
+/// True when the URL explicitly targets an HTML document file (e.g. `manual.html`)
+/// so a user who intentionally downloads an `.html` file gets the file saved instead
+/// of a "no downloadable video link" error.
+fn is_explicit_html_file(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else { return false };
+    let path = u.path().to_ascii_lowercase();
+    path.ends_with(".html") || path.ends_with(".htm") || path.ends_with(".xhtml")
 }
 
 /// Parsed quality/subtitle/cookies directives encoded in `quality_pref`
@@ -3332,7 +3387,7 @@ async fn download_hls(
     opts: &EngineOpts,
     shared: &Arc<SharedState>,
 ) -> Result<()> {
-    const MAX_SEGS: usize = 2000;
+    const MAX_SEGS: usize = 100_000;
     // An existing file is kept (numbered copy) unless overwrite was chosen,
     // as on the progressive path; the final rename used to replace it
     // silently. A resumable job (segment map or parts at this name) stays.
@@ -3375,13 +3430,17 @@ async fn download_hls(
         if external_audio { shared.expects_audio.store(true, Ordering::SeqCst); }
         let mut helper_opts = opts.clone();
         helper_opts.require_audio |= external_audio;
-        let exe = ensure_ytdlp(&client).await?;
+        let sh_p = Arc::clone(shared);
+        let exe = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await?;
         return download_with_ytdlp(&exe, playlist_url, dest, connections, &helper_opts, shared).await;
     }
     if text.contains("#EXT-X-STREAM-INF") {
-        pl_url = hls_pick_variant(&text, &pl_url).ok_or_else(|| {
-            anyhow!("could not pick a variant from this master playlist — use the extension MP4 qualities")
-        })?;
+        let Some(picked) = hls_pick_variant(&text, &pl_url) else {
+            let sh_p = Arc::clone(shared);
+            let exe = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await?;
+            return download_with_ytdlp(&exe, playlist_url, dest, connections, opts, shared).await;
+        };
+        pl_url = picked;
         text = opts
             .get(&client, &pl_url)
             .send()
@@ -3392,6 +3451,11 @@ async fn download_hls(
             .text()
             .await
             .map_err(|e| anyhow!("variant read: {e}"))?;
+        if text.contains("#EXT-X-BYTERANGE") || text.contains("BYTERANGE=") {
+            let sh_p = Arc::clone(shared);
+            let exe = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await?;
+            return download_with_ytdlp(&exe, playlist_url, dest, connections, opts, shared).await;
+        }
     }
     if text.contains("#EXT-X-ENDLIST") {
         let seconds: f64 = text.lines().filter_map(|l| l.trim().strip_prefix("#EXTINF:")
@@ -3413,22 +3477,29 @@ async fn download_hls(
         return Err(anyhow!("playlist has no media segments — it may have expired"));
     }
     if segs.len() > MAX_SEGS {
+        let sh_p = Arc::clone(shared);
+        if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+            return download_with_ytdlp(&exe, playlist_url, dest, connections, opts, shared).await;
+        }
         return Err(anyhow!(
             "playlist has too many segments ({} for a finished stream)",
             segs.len()
         ));
     }
     // 2. Key bytes for AES-128, including rotations (P3): every distinct
-    // key URI is fetched once up front (bounded — a playlist cycling
-    // endless keys is live-ish and refused below).
+    // key URI is fetched once up front.
     let mut distinct: Vec<String> = Vec::new();
     for slot in schedule.iter().flatten() {
         if !distinct.contains(&slot.uri) {
             distinct.push(slot.uri.clone());
         }
     }
-    const MAX_KEYS: usize = 8;
+    const MAX_KEYS: usize = 1_000;
     if distinct.len() > MAX_KEYS {
+        let sh_p = Arc::clone(shared);
+        if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+            return download_with_ytdlp(&exe, playlist_url, dest, connections, opts, shared).await;
+        }
         return Err(anyhow!(
             "this HLS stream cycles through {} encryption keys — not supported",
             distinct.len()
@@ -3513,7 +3584,7 @@ async fn download_hls(
     // stops midway resumes from the segment files it already finished.
     save_map(&done);
     // 4. Byte totals via concurrent ranged HEADs (best-effort).
-    let parallel = connections.clamp(4, 8);
+    let parallel = connections.clamp(4, 16);
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(parallel));
     {
         let mut total_known: u64 = 0;
@@ -4181,10 +4252,25 @@ async fn fallback_chain(
         None
     };
     let mut err = err;
+    // Cross-host CDN redirect while carrying origin-scoped captured headers:
+    // drop the captured headers so origin tokens never leak to the CDN host,
+    // and retry cleanly so cross-domain redirects (S3/R2/Cloudflare/GitHub/hosters) succeed.
+    let cross_host_hdr = format!("{err:#}").contains("redirected to another site while carrying captured browser headers");
+    if cross_host_hdr && !opts.captured_headers.headers.is_empty() {
+        job_log(&opts.log_key, "cross-host CDN redirect: retrying cleanly without origin headers");
+        let mut o2 = opts.clone();
+        o2.captured_headers = CapturedHeaders::default();
+        reset_counters(shared);
+        match download_inner(url.to_string(), dest.clone(), connections, o2, shared.clone()).await {
+            Ok(()) => return Ok(()),
+            Err(e) => err = e,
+        }
+    }
     if let Some(page) = yt_page {
         let client = opts.build_client()?;
         if !shared.ytdlp_tried.load(Ordering::SeqCst) {
-            if let Ok(exe) = ensure_ytdlp(&client).await {
+            let sh_p = Arc::clone(shared);
+            if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
                 if dbg {
                     eprintln!("[dbg] native YouTube engine failed ({err:#}); continuing with yt-dlp");
                 }
@@ -4207,6 +4293,22 @@ async fn fallback_chain(
                 o2.ytdlp_visitor_data = visitor;
                 reset_counters(shared);
                 match download_with_ytdlp(&exe, &page, &actual, connections, &o2, shared).await {
+                    Ok(()) => return Ok(()),
+                    Err(e) => err = e,
+                }
+            }
+        }
+    }
+    // Universal yt-dlp safety net for complex HLS/DASH manifests (excluding explicit DRM).
+    let low_err = format!("{err:#}").to_ascii_lowercase();
+    let is_drm = low_err.contains("drm") || low_err.contains("contentprotection") || low_err.contains("sample-aes");
+    if !is_drm && !shared.ytdlp_tried.load(Ordering::SeqCst) && is_playlist_url(url) {
+        if let Ok(client) = opts.build_client() {
+            let sh_p = Arc::clone(shared);
+            if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+                job_log(&opts.log_key, "native stream engine failed — falling back to yt-dlp + FFmpeg");
+                reset_counters(shared);
+                match download_with_ytdlp(&exe, url, &actual, connections, opts, shared).await {
                     Ok(()) => return Ok(()),
                     Err(e) => err = e,
                 }
@@ -4389,9 +4491,9 @@ async fn download_inner(
     // proves nothing about the full video's size or completeness.
     let resolve_page = match vimeo_download_target(&url, &opts.referer)? {
         Some(page) => Some(page),
-        // A post on Instagram, TikTok, X or Reddit: yt-dlp knows each site's
-        // player (the video and its separate audio, the real qualities).
-        None if social_video_page(&url) => Some(url.clone()),
+        // Video posts on social & streaming platforms: yt-dlp knows each site's
+        // player (full HD video + separate audio merged via FFmpeg).
+        None if social_video_page(&url) || ytdlp_direct_site(&url) => Some(url.clone()),
         None if is_youtube_page(&url) && youtube_ytdlp_first(&opts) => Some(url.clone()),
         None => fragment_page(&normalize_media_url(&url), &opts.referer)?,
     };
@@ -4404,7 +4506,8 @@ async fn download_inner(
             }
         }
         let client = opts.build_client()?;
-        let exe = ensure_ytdlp(&client).await?;
+        let sh_p = Arc::clone(&shared);
+        let exe = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await?;
         shared.total.store(0, Ordering::SeqCst);
         shared.has_total.store(false, Ordering::SeqCst);
         shared.downloaded.store(0, Ordering::SeqCst);
@@ -4791,12 +4894,20 @@ async fn download_inner(
                 supports_range = r2;
                 shared.resumable.store(r2, Ordering::SeqCst);
                 // A "media" link that answers HTML is a dead end (error page),
-                // not a file — fail loudly instead of saving garbage.
+                // not a file — try universal yt-dlp extraction before failing.
                 if ctype2
                     .as_deref()
                     .map(|c| c.contains("text/html"))
                     .unwrap_or(false)
                 {
+                    if !shared.ytdlp_tried.load(Ordering::SeqCst) {
+                        let sh_p = Arc::clone(&shared);
+                        if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+                            if download_with_ytdlp(&exe, &page_url, &dest, connections, &opts, &shared).await.is_ok() {
+                                return Ok(());
+                            }
+                        }
+                    }
                     return Err(anyhow!(
                         "resolved link is a web page, not a file — try the browser extension"
                     ));
@@ -4809,14 +4920,31 @@ async fn download_inner(
                 }
             }
             None => {
-                if shared.rate_limited.load(Ordering::SeqCst) {
+                // Universal video extractor fallback: supports 1,800+ video/audio sites via yt-dlp.
+                if !shared.ytdlp_tried.load(Ordering::SeqCst) && !is_explicit_html_file(&page_url) {
+                    let sh_p = Arc::clone(&shared);
+                    if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+                        match download_with_ytdlp(&exe, &page_url, &dest, connections, &opts, &shared).await {
+                            Ok(()) => return Ok(()),
+                            Err(e) => {
+                                if is_debug() {
+                                    eprintln!("[dbg] universal yt-dlp fallback failed: {e:#}");
+                                }
+                            }
+                        }
+                    }
+                }
+                // If the user explicitly asked for an .html/.htm/.xhtml file, download it directly!
+                if !is_explicit_html_file(&page_url) {
+                    if shared.rate_limited.load(Ordering::SeqCst) {
+                        return Err(anyhow!(
+                            "YouTube is rate-limiting this network right now (bot check) — open the video in your browser, click the floating ⬇ Download this video button, and pick a quality there; the app will confirm the download"
+                        ));
+                    }
                     return Err(anyhow!(
-                        "YouTube is rate-limiting this network right now (bot check) — open the video in your browser, click the floating ⬇ Download this video button, and pick a quality there; the app will confirm the download"
+                        "page has no downloadable video link — open it in your browser and click the floating ⬇ Download this video button, then pick a quality"
                     ));
                 }
-                return Err(anyhow!(
-                    "page has no downloadable video link — open it in your browser and click the floating ⬇ Download this video button, then pick a quality"
-                ));
             }
         }
     }
@@ -4847,7 +4975,7 @@ async fn download_inner(
         let _ = tokio::fs::remove_file(&dest).await;
     }
 
-    let conns = connections.clamp(1, 32);
+    let conns = connections.clamp(1, 64);
     // Facebook/Instagram CDNs throttle parallel Range requests (idle-socket
     // drops, short segments, 403/416 on later ranges). Start those hosts on
     // a single sequential stream instead of burning retries on N-way Ranges.
@@ -5865,7 +5993,7 @@ pub async fn playlist_entries(url: &str, opts: &EngineOpts) -> Result<(String, V
             }
         }
     }
-    list.truncate(5000);
+    list.truncate(50_000);
     Ok((title, list))
 }
 
@@ -7287,7 +7415,7 @@ async fn download_with_ytdlp(
     let audio_only = qdir.audio_format.is_some();
     cmd.arg("--no-playlist")
         .arg("--no-warnings")
-        .arg("--abort-on-unavailable-fragments")
+        .arg("--continue")
         .arg("--no-simulate")
         .arg("--print")
         .arg("before_dl:dcinfo@{\"duration\":%(duration)j,\"acodec\":%(acodec)j}")
@@ -7300,10 +7428,18 @@ async fn download_with_ytdlp(
         .arg(ytdlp_progress_template())
         .arg("--retries")
         .arg(opts.max_retries.max(1).to_string())
+        .arg("--fragment-retries")
+        .arg("15")
+        .arg("--extractor-retries")
+        .arg("5")
+        .arg("--file-access-retries")
+        .arg("10")
+        .arg("--retry-sleep")
+        .arg("fragment:exp=1:5")
         .arg("--socket-timeout")
-        .arg(opts.timeout_secs.max(5).to_string())
+        .arg(opts.timeout_secs.max(15).to_string())
         .arg("--concurrent-fragments")
-        .arg(connections.clamp(1, 8).to_string())
+        .arg(connections.clamp(1, 16).to_string())
         .arg("--merge-output-format")
         .arg("mp4")
         .arg("-f")
@@ -7332,8 +7468,8 @@ async fn download_with_ytdlp(
     cmd.arg("-P").arg(format!("home:{}", home.display()));
     cmd.arg("-P").arg(format!("temp:{}", parts.display()));
     hide_dir(&parts);
-    if vimeo_needs_audio(url) || is_playlist_url(url) || opts.require_audio {
-        // Missing fragments must fail rather than produce a shortened video.
+    if vimeo_needs_audio(url) {
+        // Vimeo strict audio verification requires complete segments.
         cmd.arg("--abort-on-unavailable-fragments");
     }
     if let Some(ff) = &merge_ffmpeg {
@@ -7615,7 +7751,7 @@ async fn adaptive_leg(
 ) -> Result<()> {
     let strict = is_fragile_cdn(url) || is_googlevideo_url(url);
     let can_chunk = strict && matches!(total, Some(t) if t > 0);
-    let parts = conns.clamp(1, 32);
+    let parts = conns.clamp(1, 64);
     let can_segment = range && matches!(total, Some(t) if t >= 1024 * 1024) && parts > 1;
     if can_segment {
         // Legs start at zero (fresh work dir), so the counter holds only
@@ -7781,7 +7917,7 @@ async fn download_adaptive_inner(
     tokio::fs::create_dir_all(&work).await?;
     let v_dest = work.join("v");
     let a_dest = work.join("a");
-    let conns = connections.clamp(1, 32);
+    let conns = connections.clamp(1, 64);
     let limiter = std::sync::Arc::new(
         RateLimiter::new(opts.speed_limit_bps).with_global(opts.global_limit.clone()),
     );
@@ -8529,17 +8665,50 @@ async fn dash_rep_download(
 }
 
 /// DASH VOD download (clean-room): best video + best audio representations,
-/// muxed with ffmpeg (or delivered video-only when ffmpeg is absent and no
-/// audio track was needed). DRM (`ContentProtection`) manifests are refused.
+/// muxed with ffmpeg. Complex MPD manifests (varying timelines, timeline gaps,
+/// live/dynamic DASH, huge segment counts) automatically fall back to yt-dlp + FFmpeg.
+/// DRM (`ContentProtection`) manifests are always refused.
 pub async fn download_dash(
+    manifest_url: &str,
+    dest: PathBuf,
+    connections: usize,
+    opts: EngineOpts,
+    shared: Arc<SharedState>,
+) -> Result<()> {
+    match download_dash_native(manifest_url, dest.clone(), connections, opts.clone(), shared.clone()).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let msg = format!("{e:#}").to_ascii_lowercase();
+            let drm_or_cancel = shared.cancelled.load(Ordering::SeqCst)
+                || msg == "cancelled"
+                || msg.contains("drm")
+                || msg.contains("contentprotection");
+            if !drm_or_cancel && !shared.ytdlp_tried.load(Ordering::SeqCst) {
+                if let Ok(client) = opts.build_client() {
+                    let sh_p = Arc::clone(&shared);
+                    if let Ok(exe) = ensure_ytdlp_with_progress(&client, move |m| sh_p.set_phase(m)).await {
+                        job_log(&opts.log_key, format!("native DASH fallback to yt-dlp: {e:#}"));
+                        reset_counters(&shared);
+                        if let Ok(()) = download_with_ytdlp(&exe, manifest_url, &dest, connections, &opts, &shared).await {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+async fn download_dash_native(
     manifest_url: &str,
     mut dest: PathBuf,
     connections: usize,
     opts: EngineOpts,
     shared: Arc<SharedState>,
 ) -> Result<()> {
-    // Segment fetch parallelism (P2): bounded like HLS legs.
-    let parallel = connections.clamp(2, 8);
+    // Segment fetch parallelism: up to 16 parallel segments for smooth high-bitrate VODs.
+    let parallel = connections.clamp(2, 16);
     let client = opts.build_client()?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -8801,7 +8970,7 @@ async fn single_stream(
                 // with its type intact for the fallback routing above.
                 if is_final_http_error(&e) {
                     stalled = stalled.saturating_add(1);
-                    if stalled >= max_retries || attempt >= max_retries * 20 {
+                    if stalled >= max_retries || attempt >= 10_000 {
                         return Err(e);
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(1 << stalled.min(4))).await;
@@ -8843,7 +9012,7 @@ async fn single_stream(
                     }
                     stalled = stalled.saturating_add(1);
                 }
-                if stalled >= max_retries || attempt >= max_retries * 20 {
+                if stalled >= max_retries || attempt >= 10_000 {
                     return Err(with_attempt_summary(e, attempt, cuts, stalls, restarts));
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1 << stalled.min(4))).await;
@@ -8977,8 +9146,8 @@ async fn single_stream_once(
     // Stall guard: a hung socket (no bytes at all for the timeout window)
     // must fail the attempt so the retry loop resumes — otherwise a
     // throttled CDN drip-freeze hangs the download forever at 0 B/s.
-    // Clamped 15–120 s so slow-but-moving trickles are never killed.
-    let stall_timeout = (opts.timeout_secs.max(15)).min(120);
+    // Clamped 15–600 s so slow-but-moving trickles on large files are never killed prematurely.
+    let stall_timeout = opts.timeout_secs.clamp(15, 600);
     let mut stream = resp.bytes_stream();
     // Any early exit still flushes what landed: the retry loop measures
     // progress by the file's length, so buffered bytes must not be lost.
@@ -9188,7 +9357,7 @@ async fn chunked_stream(
                     // First-touch refusal: retry within budget (edge throttle
                     // noise 206s on immediate retry — verified live).
                     stalled = stalled.saturating_add(1);
-                    if stalled >= max_retries || attempt >= max_retries * 30 {
+                    if stalled >= max_retries || attempt >= 10_000 {
                         return Err(e);
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(1 << stalled.min(4))).await;
@@ -9232,7 +9401,7 @@ async fn chunked_stream(
                     }
                     stalled = stalled.saturating_add(1);
                 }
-                if stalled >= max_retries || attempt >= max_retries * 30 {
+                if stalled >= max_retries || attempt >= 10_000 {
                     return Err(with_attempt_summary(e, attempt, cuts, stalls, restarts));
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1 << stalled.min(4))).await;
@@ -9412,10 +9581,10 @@ async fn segmented(
     // Strict googlevideo edges 403 ranges above ~2 MiB: ask in windows.
     let strict = is_googlevideo_url(url);
     let config = dce::Config {
-        connections: connections.clamp(1, 32),
+        connections: connections.clamp(1, 64),
         max_request: strict.then_some(STRICT_PART_MAX),
         min_split: if strict { STRICT_PART_MAX } else { 1024 * 1024 },
-        stall_timeout: std::time::Duration::from_secs(opts.timeout_secs.clamp(15, 120)),
+        stall_timeout: std::time::Duration::from_secs(opts.timeout_secs.clamp(15, 600)),
         max_retries: opts.max_retries.max(1),
         ..dce::Config::default()
     };
@@ -9472,8 +9641,8 @@ async fn post_download(
     }
     let limiter = Arc::new(RateLimiter::new(opts.speed_limit_bps).with_global(opts.global_limit.clone()));
     let config = dce::Config {
-        connections: connections.clamp(1, 32),
-        stall_timeout: std::time::Duration::from_secs(opts.timeout_secs.clamp(15, 120)),
+        connections: connections.clamp(1, 64),
+        stall_timeout: std::time::Duration::from_secs(opts.timeout_secs.clamp(15, 600)),
         max_retries: opts.max_retries.max(1),
         ..dce::Config::default()
     };
@@ -10162,6 +10331,25 @@ mod tests {
             assert!(!social_video_page(u), "{u}");
         }
         assert!(wants_audio_only("audio") && wants_audio_only(" Audio ") && !wants_audio_only("720p"));
+        // Expanded universal video platforms & explicit HTML file detection.
+        for u in [
+            "https://www.facebook.com/reel/1234567890",
+            "https://fb.watch/abc123/",
+            "https://www.facebook.com/share/v/abc123/",
+            "https://www.twitch.tv/videos/123456789",
+            "https://clips.twitch.tv/SomeClipSlug",
+            "https://www.dailymotion.com/video/x8abcde",
+            "https://www.bilibili.com/video/BV1xx411c7mD/",
+            "https://rumble.com/v12345-title.html",
+            "https://soundcloud.com/artist/track-name",
+            "https://streamable.com/abc123",
+        ] {
+            assert!(ytdlp_direct_site(u), "expected ytdlp_direct_site: {u}");
+        }
+        assert!(!ytdlp_direct_site("https://example.com/archive.zip"));
+        assert!(is_explicit_html_file("https://example.com/docs/manual.html"));
+        assert!(is_explicit_html_file("https://example.com/index.htm?download=1"));
+        assert!(!is_explicit_html_file("https://example.com/watch?v=123"));
     }
 
     #[test]

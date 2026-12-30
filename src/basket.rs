@@ -31,7 +31,7 @@ fn ui_prefs() -> (String, usize, String, bool) {
     let conns = v
         .get("connections_default")
         .and_then(|x| x.as_u64())
-        .map(|n| (n as usize).clamp(1, 32))
+        .map(|n| (n as usize).clamp(1, 64))
         .unwrap_or(32);
     let tpl = v
         .get("rename_template")
@@ -48,7 +48,7 @@ fn ui_prefs() -> (String, usize, String, bool) {
 
 fn queue_one(url: &str) -> &'static str {
     let url = url.trim().trim_matches(|c| c == '"' || c == '\'');
-    if !is_download_url(url) || url.len() > 2048 {
+    if !is_download_url(url) || url.len() > 16384 {
         return "not a URL";
     }
     let (base, conns, tpl, cat) = ui_prefs();

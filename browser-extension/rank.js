@@ -158,7 +158,7 @@
     try {
       const u = new URL(String(href || ""));
       if (!/^https?:$/.test(u.protocol)) return false;
-      if (downloadAttribute || /\.(?:zip|7z|rar|tar|tgz|gz|bz2|xz|exe|msi|dmg|pkg|deb|rpm|appimage|iso)(?:$)/i.test(u.pathname)) return true;
+      if (downloadAttribute || /\.(?:zip|7z|rar|tar|tgz|gz|bz2|xz|zst|lz4|lzma|cab|exe|msi|msix|appx|apk|xapk|apkm|ipa|dmg|pkg|deb|rpm|appimage|iso|img|vhd|vhdx|vmdk|ova|torrent|jar|war|whl|nupkg|vsix|crx|xpi|epub|mobi|cbz|cbr)(?:$)/i.test(u.pathname)) return true;
       const m = /\.([a-z0-9]{1,8})$/i.exec(u.pathname);
       return !!m && extraDirect.has(m[1].toLowerCase());
     } catch (e) { return false; }

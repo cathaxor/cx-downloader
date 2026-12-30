@@ -17,16 +17,6 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=VERSION");
-    println!("cargo:rerun-if-env-changed=CX_EMBED_EXE");
-    println!("cargo:rerun-if-env-changed=CX_EMBED_EXT");
-    println!("cargo:rerun-if-env-changed=CX_EMBED_YTDLP");
-    println!("cargo:rerun-if-env-changed=CX_CHROME_STORE_ID");
-    println!("cargo:rerun-if-env-changed=CX_EDGE_STORE_ID");
-    println!("cargo:rerun-if-env-changed=CX_FIREFOX_AMO_URL");
-
-    if let Err(e) = stage_installer_payload() {
-        println!("cargo:warning=installer payload not embedded: {e}");
-    }
 
     // zig (the Linux release packages) lacks libgcc's CPU feature table,
     // which UnRAR's feature checks read: link an empty one.
@@ -54,63 +44,6 @@ fn scratch_dir() -> Result<PathBuf, String> {
     let dir = PathBuf::from(std::env::var("OUT_DIR").map_err(|_| "OUT_DIR is unset")?);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
-}
-
-/// Stages `cx-downloader.exe` and `browser-extension` into `$OUT_DIR` when `CX_EMBED_EXE` / `CX_EMBED_EXT`
-/// are set (used by `scripts/package.ps1` so `CXDownloader-Setup-*.exe` works standalone);
-/// otherwise writes empty markers so normal dev builds remain lightweight.
-fn stage_installer_payload() -> Result<(), String> {
-    let dest = scratch_dir()?.join("embedded_app.bin");
-    match std::env::var("CX_EMBED_EXE") {
-        Ok(src) if !src.trim().is_empty() => {
-            let src_path = PathBuf::from(src.trim());
-            if !src_path.is_file() {
-                return Err(format!("CX_EMBED_EXE does not exist: {}", src_path.display()));
-            }
-            println!("cargo:rerun-if-changed={}", src_path.display());
-            std::fs::copy(&src_path, &dest).map_err(|e| format!("copy payload: {e}"))?;
-        }
-        _ => {
-            if !dest.is_file() || dest.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
-                std::fs::write(&dest, b"").map_err(|e| format!("write empty payload: {e}"))?;
-            }
-        }
-    }
-
-    let dest_ext = scratch_dir()?.join("embedded_ext.bin");
-    match std::env::var("CX_EMBED_EXT") {
-        Ok(src) if !src.trim().is_empty() => {
-            let src_path = PathBuf::from(src.trim());
-            if !src_path.is_file() {
-                return Err(format!("CX_EMBED_EXT does not exist: {}", src_path.display()));
-            }
-            println!("cargo:rerun-if-changed={}", src_path.display());
-            std::fs::copy(&src_path, &dest_ext).map_err(|e| format!("copy ext payload: {e}"))?;
-        }
-        _ => {
-            if !dest_ext.is_file() || dest_ext.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
-                std::fs::write(&dest_ext, b"").map_err(|e| format!("write empty ext payload: {e}"))?;
-            }
-        }
-    }
-
-    let dest_ytdlp = scratch_dir()?.join("embedded_ytdlp.bin");
-    match std::env::var("CX_EMBED_YTDLP") {
-        Ok(src) if !src.trim().is_empty() => {
-            let src_path = PathBuf::from(src.trim());
-            if !src_path.is_file() {
-                return Err(format!("CX_EMBED_YTDLP does not exist: {}", src_path.display()));
-            }
-            println!("cargo:rerun-if-changed={}", src_path.display());
-            std::fs::copy(&src_path, &dest_ytdlp).map_err(|e| format!("copy ytdlp payload: {e}"))?;
-        }
-        _ => {
-            if !dest_ytdlp.is_file() || dest_ytdlp.metadata().map(|m| m.len()).unwrap_or(1) != 0 {
-                std::fs::write(&dest_ytdlp, b"").map_err(|e| format!("write empty ytdlp payload: {e}"))?;
-            }
-        }
-    }
-    Ok(())
 }
 
 fn windows_resources() -> Result<(), String> {

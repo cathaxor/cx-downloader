@@ -455,7 +455,7 @@ async fn run_once(
     control: Arc<Control>,
 ) -> Result<Outcome, Error> {
     let cfg = dl.config.clone();
-    let conns = cfg.connections.clamp(1, 32);
+    let conns = cfg.connections.clamp(1, 64);
     let min_split = cfg.min_split.max(64 * 1024);
     let key = job.resume_key.clone().unwrap_or_else(|| job.url.clone());
     let data = job.data();
@@ -585,7 +585,7 @@ async fn monitor(run: Arc<Run>) -> Result<Outcome, Error> {
             break;
         }
         run.snapshot();
-        run.probe_cap(cfg.connections.clamp(1, 32));
+        run.probe_cap(cfg.connections.clamp(1, 64));
         if last_speed.elapsed() >= Duration::from_secs(1) {
             measure(&run, &cfg, &mut last_bytes, last_speed.elapsed());
             last_speed = Instant::now();

@@ -1,6 +1,5 @@
-//! Primary browser auto-detection, official Chromium/Edge External Extension
-//! Registry support (IDM-style `update_url` auto-install once store-listed),
-//! and 1-click guided primary-browser extension setup.
+//! Primary browser auto-detection and 1-click local extension loader
+//! (no Chrome Web Store or Edge Add-ons upload required).
 
 use std::path::{Path, PathBuf};
 
@@ -52,46 +51,6 @@ impl PrimaryBrowser {
             Self::Opera => "opera://extensions",
             Self::Vivaldi => "vivaldi://extensions",
             Self::Firefox => "about:debugging#/runtime/this-firefox",
-        }
-    }
-}
-
-/// Optional store IDs embedded at build time once published to Chrome Web Store
-/// or Microsoft Edge Add-ons. When present, Setup registers the official browser
-/// External Extension `update_url` registry keys (the exact mechanism IDM uses).
-pub fn chrome_store_id() -> Option<&'static str> {
-    option_env!("CX_CHROME_STORE_ID")
-        .map(str::trim)
-        .filter(|s| s.len() == 32 && s.chars().all(|c| c.is_ascii_lowercase()))
-}
-
-pub fn edge_store_id() -> Option<&'static str> {
-    option_env!("CX_EDGE_STORE_ID")
-        .map(str::trim)
-        .filter(|s| s.len() == 32 && s.chars().all(|c| c.is_ascii_lowercase()))
-}
-
-pub fn firefox_amo_url() -> Option<&'static str> {
-    option_env!("CX_FIREFOX_AMO_URL")
-        .map(str::trim)
-        .filter(|s| s.starts_with("https://"))
-}
-
-pub fn store_url_for(browser: PrimaryBrowser) -> Option<String> {
-    match browser {
-        PrimaryBrowser::Edge => edge_store_id()
-            .map(|id| format!("https://microsoftedge.microsoft.com/addons/detail/{id}"))
-            .or_else(|| {
-                chrome_store_id()
-                    .map(|id| format!("https://chromewebstore.google.com/detail/{id}"))
-            }),
-        PrimaryBrowser::Firefox => firefox_amo_url().map(str::to_string),
-        PrimaryBrowser::Chrome
-        | PrimaryBrowser::Brave
-        | PrimaryBrowser::Opera
-        | PrimaryBrowser::Vivaldi
-        | PrimaryBrowser::Unknown => {
-            chrome_store_id().map(|id| format!("https://chromewebstore.google.com/detail/{id}"))
         }
     }
 }
@@ -184,97 +143,15 @@ pub fn find_browser_exe(browser: PrimaryBrowser) -> Option<PathBuf> {
     None
 }
 
-/// Official Chromium & Edge External Extension Registry registration
-/// (identical to how IDM auto-installs its store-published extension on Windows).
-/// Only registers when a verified Chrome Web Store / Edge Add-ons ID is configured.
-#[cfg(windows)]
-pub fn register_store_external_extensions() -> usize {
-    const CHROME_UPDATE_URL: &str = "https://clients2.google.com/service/update2/crx";
-    const EDGE_UPDATE_URL: &str = "https://edge.microsoft.com/extensionwebstorebase/v1/crx";
-    let mut count = 0;
-
-    if let Some(id) = chrome_store_id() {
-        for base in [
-            r"Software\Google\Chrome\Extensions",
-            r"Software\BraveSoftware\Brave-Browser\Extensions",
-            r"Software\Opera Software\Extensions",
-            r"Software\Vivaldi\Extensions",
-        ] {
-            let key = format!(r"{base}\{id}");
-            if crate::winreg::native::set_hkcu_string(&key, "update_url", CHROME_UPDATE_URL).is_ok()
-            {
-                count += 1;
-            }
-        }
-    }
-    if let Some(id) = edge_store_id() {
-        let key = format!(r"Software\Microsoft\Edge\Extensions\{id}");
-        if crate::winreg::native::set_hkcu_string(&key, "update_url", EDGE_UPDATE_URL).is_ok() {
-            count += 1;
-        }
-    }
-    count
-}
-
-#[cfg(windows)]
-pub fn unregister_store_external_extensions() {
-    if let Some(id) = chrome_store_id() {
-        for base in [
-            r"Software\Google\Chrome\Extensions",
-            r"Software\BraveSoftware\Brave-Browser\Extensions",
-            r"Software\Opera Software\Extensions",
-            r"Software\Vivaldi\Extensions",
-        ] {
-            let _ = crate::winreg::native::delete_hkcu_key(&format!(r"{base}\{id}"));
-        }
-    }
-    if let Some(id) = edge_store_id() {
-        let _ = crate::winreg::native::delete_hkcu_key(&format!(
-            r"Software\Microsoft\Edge\Extensions\{id}"
-        ));
-    }
-}
-
-/// Launch the fastest official extension installation flow in the user's primary browser:
-/// 1. If published to Chrome Web Store / Edge Add-ons / Firefox AMO, registers the
-///    official external-extension registry entry and opens the Store 1-click install page.
-/// 2. Otherwise (pre-store local build), copies the extension folder path to the clipboard,
-///    opens the primary browser directly to its Extensions page (`chrome://extensions`, etc.),
-///    and opens the extension folder in File Explorer so the user can drag-and-drop it in
-///    or click Load unpacked -> Ctrl+V.
+/// Launch the local extension installation flow in the user's primary browser:
+/// copies the local extension folder path to the clipboard, opens the primary
+/// browser directly to its Extensions page (`chrome://extensions`, etc.), and
+/// reveals the extension folder in File Explorer so you can drag-and-drop it in
+/// or click Load unpacked -> Ctrl+V.
 pub fn launch_primary_browser_extension_install(
     browser: PrimaryBrowser,
     ext_dir: &Path,
 ) -> Result<String, String> {
-    #[cfg(windows)]
-    {
-        let _ = register_store_external_extensions();
-    }
-
-    // Store-published flow: 1-click official install directly in the primary browser.
-    if let Some(url) = store_url_for(browser) {
-        #[cfg(windows)]
-        if let Some(exe) = find_browser_exe(browser) {
-            let _ = std::process::Command::new(exe).arg(&url).spawn();
-            return Ok(format!(
-                "Opened {} Store page — click Add to finish installing.",
-                browser.label()
-            ));
-        }
-        #[cfg(windows)]
-        {
-            let _ = std::process::Command::new("rundll32.exe")
-                .args(["url.dll,FileProtocolHandler", &url])
-                .spawn();
-        }
-        return Ok(format!(
-            "Opened store page for {} — click Add to install.",
-            browser.label()
-        ));
-    }
-
-    // Pre-store local build flow: copy exact folder path + open primary browser's
-    // extensions page + reveal the folder in Explorer for drag-and-drop / Ctrl+V.
     let dir_str = ext_dir.to_string_lossy().to_string();
     if let Ok(mut cb) = arboard::Clipboard::new() {
         let _ = cb.set_text(dir_str.clone());

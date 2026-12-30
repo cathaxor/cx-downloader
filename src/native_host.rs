@@ -129,9 +129,9 @@ pub fn links_batch(page_url: &str, title: &str, cookie: &str, links: &[PageLink]
     let mut seen = std::collections::HashSet::new();
     let kept = links
         .iter()
-        .filter(|l| crate::model::is_download_url(&l.url) && l.url.len() <= 4096)
+        .filter(|l| crate::model::is_download_url(&l.url) && l.url.len() <= 16384)
         .filter(|l| seen.insert(l.url.clone()))
-        .take(5000)
+        .take(50_000)
         .map(|l| PageLink {
             url: l.url.clone(),
             text: l.text.chars().filter(|c| !c.is_control()).take(200).collect(),

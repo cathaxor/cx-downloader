@@ -68,9 +68,9 @@ pub fn format_duration(secs: u64) -> String {
     }
 }
 
-/// Returns true if the URL points to a supported video platform or streaming media site
-/// (YouTube, Shorts, Instagram, Reels, TikTok, Twitter/X, Vimeo, Facebook, Twitch, Reddit,
-/// SoundCloud, Bandcamp, Pinterest, Threads, Rumble, Bilibili, Dailymotion, stream manifests, etc.).
+/// Returns true if the URL points to a known video/audio platform or streaming media site.
+/// Note: yt-dlp itself supports 1,800+ sites, and the Video Downloader modal accepts ANY
+/// `http://` or `https://` URL without restriction.
 pub fn is_video_url(url: &str) -> bool {
     let t = url.trim();
     if !(t.starts_with("http://") || t.starts_with("https://")) {
@@ -87,8 +87,11 @@ pub fn is_video_url(url: &str) -> bool {
         || low.contains("vimeo.com")
         || low.contains("facebook.com/reel")
         || low.contains("facebook.com/watch")
+        || low.contains("facebook.com/videos")
+        || low.contains("facebook.com/share/")
         || low.contains("fb.watch")
         || low.contains("dailymotion.com")
+        || low.contains("dai.ly")
         || low.contains("bilibili.com")
         || low.contains("bilibili.tv")
         || low.contains("reddit.com")
@@ -104,9 +107,20 @@ pub fn is_video_url(url: &str) -> bool {
         || low.contains("streamable.com")
         || low.contains("kick.com")
         || low.contains("vk.com")
+        || low.contains("ok.ru")
+        || low.contains("rutube.ru")
         || low.contains("mixcloud.com")
         || low.contains("weibo.com")
         || low.contains("patreon.com")
+        || low.contains("loom.com")
+        || low.contains("wistia.")
+        || low.contains("bitchute.com")
+        || low.contains("ted.com")
+        || low.contains("nicovideo.jp")
+        || low.contains("douyin.com")
+        || low.contains("medal.tv")
+        || low.contains("snapchat.com")
+        || low.contains("crunchyroll.com")
         || low.contains(".m3u8")
         || low.contains(".mpd")
 }
@@ -181,7 +195,7 @@ where
     }
     cmd.arg("--no-warnings")
         .arg("--socket-timeout")
-        .arg(opts.timeout_secs.max(15).to_string());
+        .arg(opts.timeout_secs.max(30).to_string());
 
     if let Some(browser) = sanitize_cookie_browser(&vopts.cookies_browser) {
         cmd.arg("--cookies-from-browser").arg(browser);
@@ -196,9 +210,9 @@ where
 
     cmd.arg(url).stdin(std::process::Stdio::null());
 
-    let out = tokio::time::timeout(std::time::Duration::from_secs(60), cmd.output())
+    let out = tokio::time::timeout(std::time::Duration::from_secs(180), cmd.output())
         .await
-        .map_err(|_| anyhow!("Video analysis timed out after 60 seconds"))??;
+        .map_err(|_| anyhow!("Video analysis timed out after 180 seconds"))??;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -305,6 +319,7 @@ pub fn parse_ytdlp_json(url: &str, v: &serde_json::Value) -> Result<VideoMetadat
 
     for h in sorted_heights {
         let label = match h {
+            4320 => "4320p · 8K Ultra HD (MP4)".to_string(),
             2160 => "2160p · 4K Ultra HD (MP4)".to_string(),
             1440 => "1440p · 2K Quad HD (MP4)".to_string(),
             1080 => "1080p · Full HD (MP4)".to_string(),
@@ -325,10 +340,11 @@ pub fn parse_ytdlp_json(url: &str, v: &serde_json::Value) -> Result<VideoMetadat
         });
     }
 
-    // Parse playlist entries when `--flat-playlist --dump-single-json` returned a playlist.
+    // Parse all playlist entries when `--flat-playlist --dump-single-json` returned a playlist
+    // (no arbitrary 200-entry truncation cap).
     let mut playlist_entries = Vec::new();
     if let Some(entries) = v.get("entries").and_then(|e| e.as_array()) {
-        for entry in entries.iter().take(200) {
+        for entry in entries.iter() {
             let entry_url = entry
                 .get("webpage_url")
                 .or_else(|| entry.get("url"))

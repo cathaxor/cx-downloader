@@ -508,7 +508,7 @@ fn run_engine(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| url.clone());
     let handle = rt.spawn(async move {
-        download(url, dest, connections.clamp(1, 32), opts, s2).await
+        download(url, dest, connections.clamp(1, 64), opts, s2).await
     });
     let t0 = std::time::Instant::now();
     let mut last = 0u64;

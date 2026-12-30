@@ -84,8 +84,9 @@ fn family(ext: &str) -> Option<&'static [&'static str]> {
     Some(match ext.to_ascii_lowercase().as_str() {
         "mp4" | "m4a" | "m4v" | "mov" | "3gp" | "heic" | "avif" => &["mp4"],
         "mkv" | "webm" | "mka" => &["matroska"],
-        "zip" | "docx" | "xlsx" | "pptx" | "apk" | "jar" | "epub" | "odt" | "ods" | "nupkg" | "vsix"
-        | "xpi" | "aab" | "ipa" | "msix" | "appx" => &["zip"],
+        "zip" | "docx" | "xlsx" | "pptx" | "apk" | "xapk" | "apkm" | "jar" | "war" | "ear" | "whl"
+        | "epub" | "odt" | "ods" | "odp" | "nupkg" | "vsix" | "crx" | "xpi" | "aab" | "ipa"
+        | "msix" | "appx" | "cbz" | "kmz" => &["zip"],
         "pdf" => &["pdf"],
         "png" => &["png"],
         "jpg" | "jpeg" => &["jpeg"],

@@ -77,7 +77,7 @@ async function settings() {
   const s = await api.storage.local.get({
     autoCapture: true,
     hideBrowserUI: false,
-    minSizeKB: 100,
+    minSizeKB: 0,
     blockHosts: "",
     // Sniff the first bytes of opaque responses (text/plain, octet-stream…)
     // to find manifests and videos hidden behind generic types.
@@ -704,10 +704,11 @@ async function onMediaResponse(details) {
   const tabId = await resolveTabId(details);
   if (tabId === null || tabId < 0) return;
   const seq = navSeqOf(tabId);
-  const cfg = await settings().catch(() => ({ blockHosts: "", minSizeKB: 100, deepDetect: true }));
+  const cfg = await settings().catch(() => ({ blockHosts: "", minSizeKB: 0, deepDetect: true }));
   if (hostBlocked(details.url, cfg.blockHosts)) return;
   const meta = responseMeta(details);
-  const minBytes = Math.max(0, (parseInt(cfg.minSizeKB, 10) || 100)) * 1024;
+  const parsedMinKB = parseInt(cfg.minSizeKB, 10);
+  const minBytes = Math.max(0, Number.isFinite(parsedMinKB) ? parsedMinKB : 0) * 1024;
   let hit = DCRank.classifyResponse(meta, { minBytes, deep: cfg.deepDetect !== false });
   if (hit && hit.sniff) {
     const found = await sniffUrl(details.url, replayHeaders(auth));
@@ -835,10 +836,17 @@ async function sendToHostPing() {
   await syncBrowserDownloadUI();
 }
 
-// Pages where "Download video with Download Craft" is also on the page menu.
+// Pages where "Download video with CX Downloader" is also on the page menu.
 const VIDEO_SITE_PATTERNS = [
-  "*://*.youtube.com/*", "*://*.facebook.com/*", "*://*.instagram.com/*", "*://*.tiktok.com/*",
-  "*://*.x.com/*", "*://x.com/*", "*://*.twitter.com/*", "*://*.reddit.com/*", "*://*.vimeo.com/*", "*://vimeo.com/*",
+  "*://*.youtube.com/*", "*://*.youtu.be/*", "*://*.facebook.com/*", "*://*.fb.watch/*",
+  "*://*.instagram.com/*", "*://*.tiktok.com/*", "*://*.x.com/*", "*://x.com/*",
+  "*://*.twitter.com/*", "*://*.reddit.com/*", "*://*.vimeo.com/*", "*://vimeo.com/*",
+  "*://*.twitch.tv/*", "*://*.dailymotion.com/*", "*://*.bilibili.com/*", "*://*.bilibili.tv/*",
+  "*://*.rumble.com/*", "*://*.kick.com/*", "*://*.soundcloud.com/*", "*://*.bandcamp.com/*",
+  "*://*.pinterest.com/*", "*://*.threads.net/*", "*://*.odysee.com/*", "*://*.streamable.com/*",
+  "*://*.vk.com/*", "*://*.vkvideo.ru/*", "*://*.ok.ru/*", "*://*.rutube.ru/*",
+  "*://*.loom.com/*", "*://*.bitchute.com/*", "*://*.nicovideo.jp/*", "*://*.douyin.com/*",
+  "*://*.ted.com/*", "*://*.medal.tv/*",
 ];
 
 // A page's self-check found something the video button relies on missing

@@ -382,7 +382,7 @@ impl DownloadItem {
             status: Status::Queued,
             speed_bps: 0.0,
             created_at: Local::now(),
-            connections: connections.clamp(1, 32),
+            connections: connections.clamp(1, 64),
             selected: false,
             referer: String::new(),
             cookie: String::new(),
@@ -416,12 +416,12 @@ impl DownloadItem {
 
     /// Effective retry budget: per-download override or the global setting.
     pub fn eff_retries(&self, global: u32) -> u32 {
-        self.max_retries.unwrap_or(global).clamp(1, 20).max(1)
+        self.max_retries.unwrap_or(global).clamp(1, 100).max(1)
     }
 
     /// Effective stall timeout: per-download override or the global setting.
     pub fn eff_timeout(&self, global: u64) -> u64 {
-        self.timeout_secs.unwrap_or(global).clamp(5, 600).max(5)
+        self.timeout_secs.unwrap_or(global).clamp(5, 3600).max(5)
     }
 
     pub fn progress(&self) -> f32 {
@@ -459,12 +459,21 @@ pub fn category_of(filename: &str) -> &'static str {    let ext = filename
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => "Image",
-        "mp3" | "wav" | "flac" | "ogg" | "m4a" => "Music",
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "ts" | "m4s" => "Video",
-        "pdf" | "doc" | "docx" | "txt" | "epub" => "Document",
-        "zip" | "rar" | "7z" | "tar" | "gz" => "Compressed",
-        "exe" | "msi" => "Apps",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "avif" | "heic"
+        | "heif" | "tif" | "tiff" | "psd" | "raw" | "cr2" | "nef" | "dng" | "ai" | "eps" => "Image",
+        "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "wma" | "aiff"
+        | "alac" | "mid" | "midi" | "amr" | "mka" => "Music",
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "ts" | "m4s" | "flv" | "m4v" | "wmv" | "3gp"
+        | "ogv" | "mpg" | "mpeg" | "vob" | "m2ts" | "mts" | "rmvb" | "asf" | "f4v" => "Video",
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "epub" | "mobi"
+        | "azw3" | "odt" | "ods" | "odp" | "rtf" | "csv" | "md" | "json" | "xml" | "yaml"
+        | "yml" | "toml" | "sql" | "djvu" | "cbz" | "cbr" | "srt" | "ass" | "vtt" | "log" => "Document",
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "lz4" | "lzma"
+        | "cab" | "iso" | "img" | "vhd" | "vhdx" | "vmdk" | "ova" | "dmg" | "lha" | "arj"
+        | "ace" => "Compressed",
+        "exe" | "msi" | "msix" | "appx" | "apk" | "xapk" | "apkm" | "ipa" | "deb" | "rpm"
+        | "appimage" | "pkg" | "jar" | "war" | "whl" | "nupkg" | "vsix" | "crx" | "xpi"
+        | "bat" | "ps1" | "sh" | "run" => "Apps",
         _ => "Other",
     }
 }
@@ -577,8 +586,13 @@ pub fn ext_for_mime(mime: &str) -> Option<&'static str> {
         "video/x-matroska" | "video/mkv" => Some(".mkv"),
         "video/quicktime" => Some(".mov"),
         "video/x-msvideo" => Some(".avi"),
+        "video/mp2t" => Some(".ts"),
+        "video/x-flv" => Some(".flv"),
+        "video/3gpp" => Some(".3gp"),
+        "video/x-ms-wmv" => Some(".wmv"),
         "audio/mpeg" | "audio/mp3" => Some(".mp3"),
         "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some(".m4a"),
+        "audio/aac" => Some(".aac"),
         "audio/webm" | "audio/opus" => Some(".webm"),
         "audio/wav" | "audio/x-wav" => Some(".wav"),
         "audio/flac" => Some(".flac"),
@@ -587,12 +601,32 @@ pub fn ext_for_mime(mime: &str) -> Option<&'static str> {
         "image/jpeg" => Some(".jpg"),
         "image/gif" => Some(".gif"),
         "image/webp" => Some(".webp"),
+        "image/avif" => Some(".avif"),
+        "image/bmp" => Some(".bmp"),
+        "image/tiff" => Some(".tiff"),
         "image/svg+xml" => Some(".svg"),
         "application/pdf" => Some(".pdf"),
         "application/zip" => Some(".zip"),
         "application/x-rar-compressed" | "application/vnd.rar" => Some(".rar"),
         "application/x-7z-compressed" => Some(".7z"),
         "application/gzip" | "application/x-gzip" => Some(".gz"),
+        "application/x-tar" => Some(".tar"),
+        "application/x-bzip2" => Some(".bz2"),
+        "application/x-xz" => Some(".xz"),
+        "application/zstd" => Some(".zst"),
+        "application/x-iso9660-image" => Some(".iso"),
+        "application/vnd.android.package-archive" => Some(".apk"),
+        "application/x-bittorrent" => Some(".torrent"),
+        "application/epub+zip" => Some(".epub"),
+        "application/msword" => Some(".doc"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some(".docx"),
+        "application/vnd.ms-excel" => Some(".xls"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some(".xlsx"),
+        "application/vnd.ms-powerpoint" => Some(".ppt"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some(".pptx"),
+        "application/json" => Some(".json"),
+        "text/csv" => Some(".csv"),
+        "text/plain" => Some(".txt"),
         "application/x-msdownload" | "application/octet-stream" => None,
         _ => None,
     }
@@ -2100,9 +2134,9 @@ mod tests {
         let mut d = DownloadItem::new(1, "https://h/v.mp4".into(), "v.mp4".into(), "C:\\T".into(), 4);
         assert_eq!(d.eff_retries(5), 5);
         assert_eq!(d.eff_timeout(60), 60);
-        d.max_retries = Some(99);
+        d.max_retries = Some(250);
         d.timeout_secs = Some(1);
-        assert_eq!(d.eff_retries(5), 20);
+        assert_eq!(d.eff_retries(5), 100);
         assert_eq!(d.eff_timeout(60), 5);
         d.max_retries = Some(0);
         assert_eq!(d.eff_retries(5), 1);

@@ -2643,7 +2643,7 @@ impl CraftApp {
             col_w: Default::default(),
             col_shown: Vec::new(),
             list_hoff: 0.0,
-            max_concurrent: 3,
+            max_concurrent: 5,
         per_host_conns: 0,
             show_complete: true,
             sounds: false,
@@ -2668,7 +2668,7 @@ impl CraftApp {
             queue_running: false,
             had_active: false,
             timeout_secs: 60,
-            max_retries: 5,
+            max_retries: 10,
             user_agent: crate::platform::default_user_agent().to_string(),
             proxy_url: String::new(),
             antivirus_cmd: String::new(),
@@ -3373,10 +3373,10 @@ impl CraftApp {
                     }
                     let g = |k: &str| v.get(k);
                     if let Some(n) = g("max_concurrent").and_then(|x| x.as_u64()) {
-                        self.max_concurrent = (n as usize).clamp(1, 16);
+                        self.max_concurrent = (n as usize).clamp(1, 64);
                     }
                     if let Some(n) = g("per_host_conns").and_then(|x| x.as_u64()) {
-                        self.per_host_conns = (n as usize).clamp(0, 64);
+                        self.per_host_conns = (n as usize).clamp(0, 128);
                     }
                     if let Some(b) = g("sounds").and_then(|x| x.as_bool()) {
                         self.sounds = b;
@@ -3391,10 +3391,10 @@ impl CraftApp {
                         self.show_complete = b;
                     }
                     if let Some(n) = g("timeout_secs").and_then(|x| x.as_u64()) {
-                        self.timeout_secs = n.clamp(5, 600);
+                        self.timeout_secs = n.clamp(5, 3600);
                     }
                     if let Some(n) = g("max_retries").and_then(|x| x.as_u64()) {
-                        self.max_retries = (n as u32).clamp(1, 20);
+                        self.max_retries = (n as u32).clamp(1, 100);
                     }
                     if let Some(s) = g("user_agent").and_then(|x| x.as_str()) {
                         if !s.is_empty() {
@@ -3451,7 +3451,7 @@ impl CraftApp {
                         self.theme = s.to_string();
                     }
                     if let Some(n) = g("connections_default").and_then(|x| x.as_u64()) {
-                        self.connections_default = (n as usize).clamp(1, 32);
+                        self.connections_default = (n as usize).clamp(1, 64);
                     }
                     if let Some(n) = g("speed_limit_kbps").and_then(|x| x.as_u64()) {
                         self.speed_limit_kbps = n;
@@ -4573,7 +4573,7 @@ impl CraftApp {
                 let full = ui.available_width();
 
                 ui.label(
-                    egui::RichText::new("Download YouTube & Instagram videos, Shorts, and Reels with quality selection.")
+                    egui::RichText::new("Download videos, audio & playlists from 1,800+ sites (YouTube, Facebook, Instagram, TikTok, X, Twitch, Vimeo, HLS/DASH & more).")
                         .size(11.5)
                         .color(pl().dim),
                 );
@@ -4586,7 +4586,7 @@ impl CraftApp {
                     let paste_w = 70.0;
                     let field_w = (full - btn_w - paste_w - 16.0).max(100.0);
 
-                    let r = mfield(ui, "video_url_field", &mut self.video_url, "https://www.youtube.com/watch?v=... or Instagram reel", field_w);
+                    let r = mfield(ui, "video_url_field", &mut self.video_url, "Paste any video, playlist, or stream URL (https://…)", field_w);
                     self.hits.push((HitKind::Field("video_url_field"), r));
 
                     let r_paste = mbutton(ui, &self.man, "Paste", paste_w, 32.0, false);
@@ -6822,12 +6822,9 @@ fn select_in_file_manager(path: &std::path::Path) {
 }
 
 /// Write the native-messaging manifest + launcher and register it (HKCU, no admin).
-/// Zero-config: the unpacked extension carries a pinned key, so its ID is
-/// always this value — nothing to paste.
+/// Zero-config: the local unpacked extension carries a pinned key, so its ID is
+/// always this value — no web store upload or manual ID pasting required.
 pub(crate) const EXTENSION_ID: &str = "pgdhmfgefjnfijmlheboncdmfhcnoikk";
-/// IDs the Edge / Opera stores give the same extension once it is listed
-/// there (each store assigns its own); the host accepts them too.
-pub(crate) const STORE_EXTENSION_IDS: &[&str] = &[];
 
 #[cfg(windows)]
 pub(crate) fn install_native_host(browser: &str) -> Result<String, String> {
@@ -6861,10 +6858,7 @@ pub(crate) fn install_native_host(browser: &str) -> Result<String, String> {
             "description": "CX Downloader native host",
             "path": bat.to_string_lossy(),
             "type": "stdio",
-            "allowed_origins": std::iter::once(EXTENSION_ID)
-                .chain(STORE_EXTENSION_IDS.iter().copied())
-                .map(|id| format!("chrome-extension://{id}/"))
-                .collect::<Vec<_>>()
+            "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
         }),
     };
     let manifest_legacy = match browser {
@@ -6880,10 +6874,7 @@ pub(crate) fn install_native_host(browser: &str) -> Result<String, String> {
             "description": "CX Downloader native host",
             "path": bat_legacy.to_string_lossy(),
             "type": "stdio",
-            "allowed_origins": std::iter::once(EXTENSION_ID)
-                .chain(STORE_EXTENSION_IDS.iter().copied())
-                .map(|id| format!("chrome-extension://{id}/"))
-                .collect::<Vec<_>>()
+            "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
         }),
     };
     std::fs::write(
@@ -8854,10 +8845,10 @@ impl eframe::App for CraftApp {
                             egui::vec2(row.width() - 144.0, 20.0),
                         );
                         let frac =
-                            (((self.add_conns as f64) - 1.0) / 31.0).clamp(0.0, 1.0) as f32;
+                            (((self.add_conns as f64) - 1.0) / 63.0).clamp(0.0, 1.0) as f32;
                         dm_slider(&p, &self.man, srect, frac);
                         self.hits.push((
-                            HitKind::Slider(SliderId::AddConns, 1.0, 32.0, false),
+                            HitKind::Slider(SliderId::AddConns, 1.0, 64.0, false),
                             srect,
                         ));
                         p.text(
@@ -9379,12 +9370,12 @@ impl eframe::App for CraftApp {
                         &self.man,
                         "",
                         1.0,
-                        16.0,
+                        64.0,
                         self.slider_get(SliderId::QMax),
                         false,
                     );
                     self.hits.push((
-                        HitKind::Slider(SliderId::QMax, 1.0, 16.0, false),
+                        HitKind::Slider(SliderId::QMax, 1.0, 64.0, false),
                         r,
                     ));
                     // Queue v2: live ordering. The list is exactly the pump's
@@ -10554,13 +10545,13 @@ impl CraftApp {
 
     fn slider_set(&mut self, id: SliderId, v: f64) {
         match id {
-            SliderId::AddConns => self.add_conns = (v as usize).clamp(1, 32),
-            SliderId::LimitKB => self.speed_limit_kbps = (v as u64).clamp(50, 20000),
-            SliderId::Timeout => self.timeout_secs = (v as u64).clamp(5, 600),
-            SliderId::Retries => self.max_retries = (v as u32).clamp(1, 20),
-            SliderId::DefConns => self.connections_default = (v as usize).clamp(1, 32),
+            SliderId::AddConns => self.add_conns = (v as usize).clamp(1, 64),
+            SliderId::LimitKB => self.speed_limit_kbps = (v as u64).clamp(50, 250_000),
+            SliderId::Timeout => self.timeout_secs = (v as u64).clamp(5, 3600),
+            SliderId::Retries => self.max_retries = (v as u32).clamp(1, 100),
+            SliderId::DefConns => self.connections_default = (v as usize).clamp(1, 64),
             SliderId::QMax => {
-                self.max_concurrent = (v as usize).clamp(1, 16);
+                self.max_concurrent = (v as usize).clamp(1, 64);
                 self.fill_next();
             }
         }

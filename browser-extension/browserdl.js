@@ -8,7 +8,7 @@
 (function (g) {
   "use strict";
 
-  const PARALLEL = 6;
+  const PARALLEL = 10;
   const MAX_BYTES = 4 * 1024 * 1024 * 1024;
 
   function concat(parts) {
@@ -21,7 +21,7 @@
   }
 
   // GET with live byte progress. `range` = {start, end} for byte-range pieces.
-  async function fetchBytes(url, { signal, range, onBytes, retries = 3 } = {}) {
+  async function fetchBytes(url, { signal, range, onBytes, retries = 6 } = {}) {
     let lastErr = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
       let got = 0;

@@ -1,4 +1,24 @@
-# CX Downloader 1.2.2 — Silky Extension UI & Primary Browser Auto-Setup
+# CX Downloader 1.3.0 — Unlimited Downloads, Universal Smooth Video & Portable Release
+
+## What's new in 1.3.0
+
+**Zero-Setup Portable Release & Local-First Browser Extension**
+- **Removed `CXDownloader-Setup` Installer Binary**: Eliminated the separate Windows setup wizard (`cx-installer` / `CXDownloader-Setup-*.exe`) in favor of a clean, instant-run portable bundle (`cx-downloader.exe` + bundled `bin/yt-dlp.exe` + local `browser-extension/`).
+- **No Chrome Web Store Upload Needed**: Removed store-ID registry scaffolding and web-store messaging in favor of fast, 1-click local primary-browser extension loading right from `Settings → Browser Integration`.
+
+**Universal Smooth Video Downloads (1,800+ Sites, HLS/DASH, 4K/8K)**
+- **Direct Routing & Universal `yt-dlp` Fallback**: Automatically routes Facebook (Watch/Reels/Videos/Share), Twitch, Dailymotion, Bilibili, Rumble, Kick, SoundCloud, Bandcamp, Pinterest, Threads, Odysee, Streamable, VK, OK.ru, Rutube, Loom, Douyin, Niconico, TED, and more straight to `yt-dlp` + `FFmpeg`, AND falls back to `yt-dlp` for ANY of 1,800+ HTML video sites or complex HLS/DASH manifests when native scraping cannot resolve them.
+- **Lifted HLS/DASH Stream Caps**: Raised HLS segment ceiling from `2,000` → `100,000`, rotating AES-128 key ceiling from `8` → `1,000`, parallel segment concurrency up to `16`, and added automatic `yt-dlp` + `FFmpeg` fallback for complex DASH manifests (varying timelines, timeline gaps, live/dynamic DASH, `EXT-X-MAP BYTERANGE`).
+- **Rock-Solid Resumable Video Transfers**: Added `--continue`, `--fragment-retries 15`, `--retry-sleep fragment:exp=1:5`, `--extractor-retries 5`, `--file-access-retries 10`, up to `16` concurrent fragments, removed unconditional `--abort-on-unavailable-fragments` so a single hiccuping fragment never aborts long movies, raised Video Downloader analysis timeout to `180s`, added 8K (`4320p`) labels, and removed the `200`-video playlist truncation cap.
+
+**Zero Artificial File Download Limitations**
+- **Capture Every File Size & Every File Type**: Changed default minimum capture size from `100 KB` → `0 KB` everywhere (and fixed the `0 || 100` JS bug in `background.js`), expanded click-capture, link-list, category, MIME, and ZIP-family recognition to cover APKs/XAPKs, IPAs, MSIX, Torrents, disk images (ISO/IMG/VHD/VMDK/OVA), modern archives (ZST/LZ4/LZMA/CAB), eBooks, Office docs, creative assets, and direct `.html` file downloads.
+- **Cross-Host CDN Redirect Recovery**: Raised redirect limit (`10` → `25`) and added automatic safe retry without origin-scoped `captured_headers` when a CDN redirects across domains (zero credential leak + zero failed CDN redirects).
+- **Lifted Performance & Resilience Ceilings**: Raised parallel connections (`1–64`), concurrent downloads (`1–64`, default `5`), retries (`1–100`, default `10`), timeout (`5–3,600s`, stall guard up to `600s`), speed limit slider (`0` = unlimited, up to `250 MB/s`), per-host cap (`0–128`, default unlimited), presigned URL length (`16 KB`), batch/playlist capacity (`50,000`), and removed premature retry ceilings while bytes are actively advancing on multi-gigabyte transfers.
+
+---
+
+## Included from 1.2.2 — Silky Extension UI & Primary Browser Auto-Setup
 
 ## What's new in 1.2.2
 

@@ -142,7 +142,7 @@ impl Default for Settings {
             user_agent: String::new(),
             proxy_url: String::new(),
             timeout_secs: 60,
-            max_retries: 5,
+            max_retries: 10,
             antivirus_cmd: String::new(),
             finish_action: "nothing".to_string(),
             speed_windows_on: false,
@@ -169,7 +169,7 @@ impl Default for Settings {
             capture_auto: true,
             capture_types: String::new(),
             capture_skip_sites: String::new(),
-            capture_min_kb: "100".to_string(),
+            capture_min_kb: "0".to_string(),
             capture_skip_key: "alt".to_string(),
             notify_done: true,
             browser_fallback: true,
@@ -324,19 +324,19 @@ fn load() -> Settings {
         _ => {}
     }
     if let Some(n) = g("per_host_conns").and_then(|x| x.as_u64()) {
-        s.per_host_conns = (n as usize).clamp(0, 64);
+        s.per_host_conns = (n as usize).clamp(0, 128);
     }
     if let Some(n) = g("connections_default").and_then(|x| x.as_u64()) {
-        s.connections_default = (n as usize).clamp(1, 32);
+        s.connections_default = (n as usize).clamp(1, 64);
     }
     if let Some(n) = g("speed_limit_kbps").and_then(|x| x.as_u64()) {
         s.speed_limit_kbps = n;
     }
     if let Some(n) = g("timeout_secs").and_then(|x| x.as_u64()) {
-        s.timeout_secs = n.clamp(5, 600);
+        s.timeout_secs = n.clamp(5, 3600);
     }
     if let Some(n) = g("max_retries").and_then(|x| x.as_u64()) {
-        s.max_retries = (n as u32).clamp(1, 20);
+        s.max_retries = (n as u32).clamp(1, 100);
     }
     if let Some(arr) = g("folder_rules").and_then(|x| x.as_array()) {
         let rules: Vec<FolderRule> = arr
@@ -347,7 +347,7 @@ fn load() -> Settings {
                     folder: r.get("folder")?.as_str()?.to_string(),
                 })
             })
-            .take(8)
+            .take(32)
             .collect();
         if !rules.is_empty() {
             s.folder_rules = rules;
@@ -363,7 +363,7 @@ fn load() -> Settings {
                     limit_kbps: r.get("limit_kbps")?.as_u64()?,
                 })
             })
-            .take(6)
+            .take(24)
             .collect();
         if !wins.is_empty() {
             s.speed_windows = wins;
@@ -2802,7 +2802,7 @@ impl SettingsApp {
         card(ui, "Performance", None, &mut self.open_perf, |ui| {
             let mut c = field_row(ui, "connections", "Default connections", None, None);
             let mut conn = s.connections_default as f64;
-            if slider_row(&mut c, "connections", &mut conn, 1.0, 32.0) {
+            if slider_row(&mut c, "connections", &mut conn, 1.0, 64.0) {
                 s.connections_default = conn.round() as usize;
             }
             let mut c = field_row(
@@ -2813,7 +2813,7 @@ impl SettingsApp {
                 Some("0 = unlimited"),
             );
             let mut lim = s.speed_limit_kbps as f64;
-            if slider_row(&mut c, "speed_limit", &mut lim, 0.0, 10000.0) {
+            if slider_row(&mut c, "speed_limit", &mut lim, 0.0, 250000.0) {
                 s.speed_limit_kbps = lim.round() as u64;
             }
             let mut c = field_row(
@@ -2824,7 +2824,7 @@ impl SettingsApp {
                 Some("0 = no extra cap"),
             );
             let mut per_host = s.per_host_conns as f64;
-            if slider_row(&mut c, "per_host", &mut per_host, 0.0, 32.0) {
+            if slider_row(&mut c, "per_host", &mut per_host, 0.0, 128.0) {
                 s.per_host_conns = per_host.round() as usize;
             }
         });
@@ -2855,12 +2855,12 @@ impl SettingsApp {
             );
             let mut c = field_row(ui, "timeout", "Timeout", Some("sec"), None);
             let mut timeout = s.timeout_secs as f64;
-            if slider_row(&mut c, "timeout", &mut timeout, 5.0, 600.0) {
+            if slider_row(&mut c, "timeout", &mut timeout, 5.0, 3600.0) {
                 s.timeout_secs = timeout.round() as u64;
             }
             let mut c = field_row(ui, "retries", "Retries", None, None);
             let mut retries = s.max_retries as f64;
-            if slider_row(&mut c, "retries", &mut retries, 1.0, 20.0) {
+            if slider_row(&mut c, "retries", &mut retries, 1.0, 100.0) {
                 s.max_retries = retries.round() as u32;
             }
         });
@@ -2955,7 +2955,7 @@ impl SettingsApp {
             );
             ui.add_space(8.0);
             let mut del: Option<usize> = None;
-            for (i, w) in s.speed_windows.iter_mut().enumerate().take(6) {
+            for (i, w) in s.speed_windows.iter_mut().enumerate().take(24) {
                 if window_row(ui, i, w) {
                     del = Some(i);
                 }
@@ -2963,7 +2963,7 @@ impl SettingsApp {
             if let Some(i) = del {
                 s.speed_windows.remove(i);
             }
-            if btn_dashed(ui, "\u{e145}", "Add window").clicked() && s.speed_windows.len() < 6 {
+            if btn_dashed(ui, "\u{e145}", "Add window").clicked() && s.speed_windows.len() < 24 {
                 s.speed_windows.push(SpeedWindow {
                     start: "02:00".to_string(),
                     end: "06:00".to_string(),
@@ -3813,18 +3813,11 @@ impl SettingsApp {
             Some(if ext_active { "Connected" } else { "Auto-detected" }),
             &mut self.open_primary_browser,
             |ui| {
-                let desc = if crate::browser_ext::store_url_for(primary).is_some() {
-                    format!(
-                        "Detected {} as your default browser. Click below to open the official store install page and register automatic updates.",
-                        primary.label()
-                    )
-                } else {
-                    format!(
-                        "Detected {} as your default browser. Click below to register the app host, open {} directly, copy the extension folder path, and reveal the folder so you can drag it in (or Load unpacked → Ctrl+V).",
-                        primary.label(),
-                        primary.extensions_page_url()
-                    )
-                };
+                let desc = format!(
+                    "Detected {} as your default browser. Click below to register the local app host, open {} directly, copy the local extension folder path, and reveal it in Explorer so you can drag it in (or Load unpacked → Ctrl+V).",
+                    primary.label(),
+                    primary.extensions_page_url()
+                );
                 wrapped(ui, &desc, reg(10.0), t.text2);
                 ui.add_space(8.0);
                 if btn_icon(
@@ -3874,8 +3867,8 @@ impl SettingsApp {
             let mut c = field_row(ui, "cap_skip", "Never from", None, Some("Sites whose downloads stay in the browser, comma separated."));
             let w = c.available_width();
             input_box(&mut c, "cap_skip_in", &mut s.capture_skip_sites, w, true, false, "example.com, intranet.local");
-            let mut c = field_row(ui, "cap_min", "Smaller than (KB)", None, Some("Files below this stay in the browser."));
-            input_box(&mut c, "cap_min_in", &mut s.capture_min_kb, 90.0, true, false, "100");
+            let mut c = field_row(ui, "cap_min", "Smaller than (KB)", None, Some("0 = capture every file size."));
+            input_box(&mut c, "cap_min_in", &mut s.capture_min_kb, 90.0, true, false, "0");
             ui.add_space(6.0);
             sec_head(ui, "Hold while clicking a link to keep it in the browser");
             let mut key = match s.capture_skip_key.as_str() {
@@ -4085,7 +4078,7 @@ impl SettingsApp {
         );
         ui.add_space(14.0);
 
-        lbl(ui, "Type → folder rules (first match wins, max 8):");
+        lbl(ui, "Type → folder rules (first match wins, up to 32):");
         ui.add_space(8.0);
 
         let avail = ui.available_width();
@@ -4093,7 +4086,7 @@ impl SettingsApp {
         let mut up: Option<usize> = None;
         let mut down: Option<usize> = None;
         let mut del: Option<usize> = None;
-        for i in 0..self.s.folder_rules.len().min(8) {
+        for i in 0..self.s.folder_rules.len().min(32) {
             let rule = &mut self.s.folder_rules[i];
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -4129,7 +4122,7 @@ impl SettingsApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if button(ui, "Add rule", false).clicked() && self.s.folder_rules.len() < 8 {
+            if button(ui, "Add rule", false).clicked() && self.s.folder_rules.len() < 32 {
                 self.s.folder_rules.push(FolderRule {
                     exts: String::new(),
                     folder: String::new(),
