@@ -170,7 +170,7 @@ pub fn paint_cx_monogram(p: &egui::Painter, rect: egui::Rect, tex: &egui::Textur
     } else {
         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
     };
-    p.image(tex.id(), rect, uv, egui::Color32::WHITE);
+    p.image(tex.id(), rect, uv, pl().txt);
 }
 
 /// Approved CX Downloader mark: renders the approved white CX monogram fitted

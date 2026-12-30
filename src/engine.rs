@@ -493,7 +493,10 @@ impl EngineOpts {
         }
         let u = reqwest::Url::parse(url).ok()?;
         let host = u.host_str()?.to_string();
-        if host.parse::<std::net::IpAddr>().is_ok() || !self.proxy_url.trim().is_empty() {
+        if host.parse::<std::net::IpAddr>().is_ok()
+            || !self.proxy_url.trim().is_empty()
+            || crate::sysproxy::proxy_for(url).is_some()
+        {
             return None;
         }
         let port = u.port_or_known_default()?;
@@ -549,16 +552,24 @@ impl EngineOpts {
             // transfer, which wrongly kills big files on slow links.
             b = b.connect_timeout(std::time::Duration::from_secs(self.timeout_secs));
         }
-        if !self.any_ip {
+        let explicit_proxy = crate::sysproxy::normalize_proxy_url(&self.proxy_url);
+        let any_proxy = explicit_proxy.is_some() || crate::sysproxy::auto_configured();
+        // Only pin IPv4 local bind when direct (no proxy/VPN proxy active):
+        // forcing 0.0.0.0 breaks IPv6 loopback proxies (`[::1]`) and can interfere
+        // with dual-stack VPN adapters.
+        if !self.any_ip && !any_proxy {
             b = b.local_address(std::net::IpAddr::from([0, 0, 0, 0]));
         }
         if !self.http2 {
             b = b.http1_only();
         }
-        if !self.proxy_url.trim().is_empty() {
-            b = b.proxy(reqwest::Proxy::all(self.proxy_url.trim())?);
-        } else if crate::sysproxy::auto_configured() {
-            // Windows uses a PAC script / auto-detect: ask it per host.
+        if let Some(ref p) = explicit_proxy {
+            b = b.proxy(reqwest::Proxy::all(p)?);
+        } else {
+            // Dynamically evaluate live Windows System Proxy (Clash/v2ray/VPN proxy),
+            // PAC/WPAD scripts, and HTTP_PROXY/HTTPS_PROXY/ALL_PROXY env vars per
+            // request so connecting or disconnecting a VPN/proxy works immediately
+            // without restarting CX Downloader.
             b = b.proxy(reqwest::Proxy::custom(|u| {
                 crate::sysproxy::proxy_for(u.as_str()).and_then(|p| reqwest::Url::parse(&p).ok())
             }));
@@ -566,13 +577,12 @@ impl EngineOpts {
         Ok(b)
     }
 
-    /// The proxy a download of `url` goes through: the one set in Settings,
-    /// else what the system's PAC script picks (for tools like yt-dlp that
-    /// do not read it themselves).
+    /// The proxy a download of `url` goes through: explicit proxy from Settings
+    /// (supporting HTTP, HTTPS, SOCKS4/SOCKS5), else live Windows System Proxy /
+    /// PAC / env proxy — passed to both reqwest and yt-dlp.
     pub fn effective_proxy(&self, url: &str) -> Option<String> {
-        let set = self.proxy_url.trim();
-        if !set.is_empty() {
-            return Some(set.to_string());
+        if let Some(norm) = crate::sysproxy::normalize_proxy_url(&self.proxy_url) {
+            return Some(norm);
         }
         crate::sysproxy::proxy_for(url)
     }
@@ -5645,10 +5655,11 @@ fn rename_with_retry(src: &std::path::Path, dst: &std::path::Path) -> Result<()>
     ))
 }
 
-/// IPv4-first HTTP client with a proper User-Agent for downloading media helpers.
+/// HTTP client with a proper User-Agent and live proxy/VPN routing for downloading media helpers.
 pub(crate) fn helper_client() -> Result<reqwest::Client> {
     EngineOpts {
         user_agent: format!("CXDownloader/{}", crate::model::APP_VERSION),
+        proxy_url: crate::model::ui_pref_str("proxy_url", ""),
         timeout_secs: 30,
         ..EngineOpts::default()
     }

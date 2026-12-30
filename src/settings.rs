@@ -2916,7 +2916,13 @@ impl SettingsApp {
                 false,
                 "default (CX Downloader)",
             );
-            let mut c = field_row(ui, "proxy", "Proxy", None, None);
+            let mut c = field_row(
+                ui,
+                "proxy",
+                "Proxy / VPN",
+                None,
+                Some("Supports http://, https://, socks5://, socks5h://, socks4://. Leave empty to auto-use Windows System Proxy & VPN clients."),
+            );
             let w = c.available_width();
             input_box(
                 &mut c,
@@ -2925,8 +2931,16 @@ impl SettingsApp {
                 w,
                 true,
                 false,
-                "http://host:port (empty = direct)",
+                "http://127.0.0.1:7890 or socks5://127.0.0.1:1080 (empty = auto)",
             );
+            let (p_txt, p_col) = if let Some(norm) = crate::sysproxy::normalize_proxy_url(&s.proxy_url) {
+                (format!("● Using custom proxy: {norm}"), Color32::from_rgb(34, 197, 94))
+            } else if let Some(sys) = crate::sysproxy::active_system_proxy_label() {
+                (format!("● Auto-detected Windows System Proxy / VPN: {sys}"), Color32::from_rgb(34, 197, 94))
+            } else {
+                ("○ Direct / VPN TUN mode (system proxy auto-detected live when connected)".to_string(), tok().muted)
+            };
+            ui.label(egui::RichText::new(p_txt).font(reg(9.5)).color(p_col));
             let mut c = field_row(ui, "timeout", "Timeout", Some("sec"), None);
             let mut timeout = s.timeout_secs as f64;
             if slider_row(&mut c, "timeout", &mut timeout, 5.0, 3600.0) {

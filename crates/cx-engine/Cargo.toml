@@ -17,7 +17,7 @@ rustls = ["reqwest/rustls-tls-native-roots"]
 
 [dependencies]
 tokio = { version = "1", features = ["rt", "fs", "time", "sync", "macros"] }
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "socks"] }
 futures-util = "0.3"
 flate2 = "1"
 serde = { version = "1", features = ["derive"] }

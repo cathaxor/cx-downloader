@@ -1,4 +1,27 @@
-# CX Downloader 1.4.1 — CRX3 Drag-and-Drop Extension, Live Health Banner & Permanent Firefox XPI Signing
+# CX Downloader 1.4.2 — Proxy / SOCKS5 & VPN Routing Fix, Instagram Multiple Reels Downloader & UI Bug Fixes
+
+## What's new in 1.4.2
+
+**Proxy / SOCKS5 & Live VPN Client Speed Fix (`src/sysproxy.rs`, `src/engine.rs`, `src/winreg.rs`, `Cargo.toml`)**
+- **Native SOCKS5 / SOCKS5h / SOCKS4 Support**: Added the `socks` feature to `reqwest` in both `cx-downloader` and `cx-engine`, normalizing `socks5://` to `socks5h://` (remote DNS resolution through the proxy/VPN to prevent ISP DNS poisoning).
+- **Live Windows System Proxy Detection (No Restart Needed)**: Fixed `src/sysproxy.rs` throwing away Windows fixed System Proxy (`lpszProxy` / `ProxyEnable` / `ProxyServer` / `ProxyOverride`), added `socks=` scheme parsing and `<local>` / wildcard bypass matching, and replaced the startup-only `OnceLock` with a 3-second live cache so connecting or disconnecting Clash, v2rayN, Sing-box, Shadowsocks, Psiphon, or Windows Proxy takes effect immediately.
+- **Full Speed Over VPN & Proxy**: Stopped forcing `local_address(0.0.0.0)` when any proxy is active, stopped `pinned_client()` from bypassing an active system proxy to stale ISP IPs, routed `yt-dlp`, helper downloads, thumbnails, and self-updater through the live proxy, and added live Proxy status readouts in both the main window status bar and **Settings → Download Engine → Network**.
+
+**Instagram Multiple Reels Downloader (`src/video.rs`, `src/app.rs`)**
+- Added an **Instagram Multi-Reels** batch mode right inside the Video Downloader modal: paste multiple Reel/Post links at once (one per line, space/comma separated, or append one-by-one with `+ Paste Link`) to instantly load all deduplicated reels into the interactive checkbox selector with quality choice, Chrome/Edge/Firefox/Brave cookies, and optional `01 - Title` numbering.
+- Added automatic collection detection and shortcode URL resolution for Instagram creator reels tabs (`https://instagram.com/<username>/reels/` and `/reels/audio/<id>/`).
+
+**Desktop UI Bug Fixes (`src/app.rs`, `src/dm.rs`, `src/settings.rs`)**
+- Fixed Light-mode invisible white-on-white CX monogram logo (`src/dm.rs` now tints to `pl().txt`).
+- Fixed Video Downloader modal clipping its bottom action buttons on large playlists/multi-reel batches by making the middle body scrollable while pinning the footer.
+- Fixed scrolled-out phantom hit rectangles stealing clicks inside `ScrollArea` containers (Video Reels/Playlist picker, Sidebar Navigation, and Queues Next-Up list).
+- Fixed broken `□` glyph on thumbnail placeholders (`crate::fonts::icon(24.0)` instead of proportional font).
+- Fixed Duplicate Download, Trim Media, and ZIP Contents modals (`Order::Foreground`, responsive auto-height, wrapping chips, modal backdrop blocking).
+- Eliminated semi-transparent desktop ghosting on modals (`opaque` Fluent cards) and synced toolbar `Resume / Pause / Stop All` visual enabled states with actual queue state.
+
+---
+
+## Included from 1.4.1 — CRX3 Drag-and-Drop Extension, Live Health Banner & Permanent Firefox XPI Signing
 
 ## What's new in 1.4.1
 

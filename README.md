@@ -21,36 +21,36 @@
 </p>
 
 <p>
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-Setup-1.4.1.exe">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-Setup-1.4.2.exe">
     <img src="https://img.shields.io/badge/Download-Windows%20Setup%20(.exe)-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Download Windows Setup">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-1.4.1-windows-x64.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-1.4.2-windows-x64.zip">
     <img src="https://img.shields.io/badge/Windows-Portable%20(.zip)-334155?style=for-the-badge&logo=windows&logoColor=white" alt="Download Windows Portable">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-1.4.1-macos-Universal.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-1.4.2-macos-Universal.zip">
     <img src="https://img.shields.io/badge/Download-macOS%20Universal-111827?style=for-the-badge&logo=apple&logoColor=white" alt="Download macOS">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.1">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.2">
     <img src="https://img.shields.io/badge/Download-Linux%20(DEB%2FRPM%2FAppImage)-d97706?style=for-the-badge&logo=linux&logoColor=white" alt="Download Linux">
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-Extension-Chrome-Edge-1.4.1.crx">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-Extension-Chrome-Edge-1.4.2.crx">
     <img src="https://img.shields.io/badge/Extension%20(.crx)-Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-2563eb?style=flat-square&logo=googlechrome&logoColor=white" alt="Chromium CRX3 Extension">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-Firefox-1.4.1.xpi">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-Firefox-1.4.2.xpi">
     <img src="https://img.shields.io/badge/Extension%20(.xpi)-Firefox-ea580c?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Firefox Extension">
   </a>
 </p>
 
 <sub>
   <a href="#-highlights">Highlights</a> ·
-  <a href="#-whats-new-in-v141">What's New</a> ·
+  <a href="#-whats-new-in-v142">What's New</a> ·
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-install--setup">Install</a> ·
   <a href="#-browser-extension">Browser Extension</a> ·
@@ -104,14 +104,19 @@
 
 ---
 
-## ✨ What's New in `v1.4.1`
+## ✨ What's New in `v1.4.2`
 
-> **Upgraded Extension Load System — Drag-and-Drop CRX3, Live Connection & Health Banner & Firefox Permanent Signed XPI Pipeline**
+> **Full Proxy / SOCKS5 & Live VPN Routing Fix, Instagram Multiple Reels Downloader & Major Desktop UI Bug Fixes**
 
-- **CRX3 Drag-and-Drop Packaging (`scripts/pack_crx.py`, `src/browser_ext.rs`)**: Every Windows Setup, Portable ZIP, and GitHub Release now ships a signed **`CXDownloader-Extension.crx`** package alongside the unpacked folder. CX Downloader reads the CRX3 cryptographic ID directly from the `.crx` header and registers it automatically in native messaging, so dragging the single `.crx` file onto `chrome://extensions` / `edge://extensions` (with Developer mode ON) connects instantly.
-- **Live Auto-Detect Connection & Health Banner (`src/settings.rs`, `src/installer.rs`, `src/native_host.rs`, `browser-extension/bridge.js`)**: Both **Settings → Browser Integration** and the **Setup Wizard** Finished screen auto-poll extension health every second and automatically flip to **`✓ Extension Connected`** the moment the browser loads the extension — displaying live version, VPN conflict-safety (`no proxy permission`), and Private / Incognito access diagnostics.
-- **Firefox Permanent Signed `.xpi` Pipeline (`scripts/sign_firefox.py`, `manifest-firefox.json`)**: Updated the Gecko add-on ID to `cx-downloader@cathaxor.github.io` (keeping legacy IDs compatible), added automated Mozilla AMO unlisted signing (`AMO_JWT_ISSUER` + `AMO_JWT_SECRET`), and added automatic signed-XPI direct-open in Firefox for 1-click permanent installation.
-- **Plus everything in `v1.4.0`**: Direct File-Hoster Resolvers (MediaFire, Pixeldrain, Gofile, Buzzheavier, 1Fichier), Playlist Selective Picker UI, Live Speed Graphs & Multi-Segment Visualizer, FFmpeg Quick Trim/GIF Tools, Windows Defender Auto-Scan, Duplicate Detection & Missing-File Cleanup, Settings/Queue JSON Backup & Restore, and full Bengali (`বাংলা`) UI.
+- **Live Proxy / SOCKS5 & VPN Speed Fix (`src/sysproxy.rs`, `src/engine.rs`, `Cargo.toml`)**: Enabled native **`socks` (`socks5://` / `socks5h://` / `socks4://`)** support across the download engine, fixed Windows fixed System Proxy (`ProxyEnable`/`ProxyServer`/`socks=`) reading that was previously dropped, replaced startup-only `OnceLock` caching with live 3-second polling so connecting or disconnecting a VPN/proxy client (Clash, v2rayN, Sing-box, Shadowsocks, Psiphon, WARP, etc.) takes effect **instantly without restarting**, stopped forcing `0.0.0.0` local bind or stale pinned ISP IPs when a proxy is active, routed `yt-dlp` / helpers / thumbnails / updater through the live proxy, and added live Proxy status badges in the main status bar and **Settings → Download Engine → Network**.
+- **Instagram Multiple Reels Downloader (`src/video.rs`, `src/app.rs`)**: Added **Instagram Multi-Reels** batch mode inside the Video Downloader — paste multiple Instagram Reel/Post URLs at once (or click `+ Paste Link` repeatedly) for instant checkbox batch queueing, OR paste any creator's profile reels URL (`https://instagram.com/<username>/reels/`) to extract and selectively download reels with Chrome/Edge/Firefox/Brave cookies and optional `01 - Title` numbering.
+- **10 Desktop UI Bug Fixes (`src/app.rs`, `src/dm.rs`, `src/settings.rs`)**:
+  - Fixed Light-mode invisible CX monogram logo (now tints to `pl().txt` across Dark & Light themes).
+  - Fixed Video Downloader modal bottom buttons clipping off-screen by making the content area scrollable while keeping `Download Now / Add to Queue / Close` pinned.
+  - Fixed scrolled-out phantom hit rectangles stealing clicks inside `ScrollArea` panels (Video Playlist/Reels Picker, Sidebar Nav, and Queues Next-Up list).
+  - Fixed broken `□` glyph on thumbnail placeholders (`crate::fonts::icon(24.0)`).
+  - Fixed Duplicate Download, Trim Media, and ZIP Contents modals (`Order::Foreground`, responsive auto-height, proper modal backdrop blocking).
+  - Fixed semi-transparent modal bleed-through (`opaque` Fluent cards) and synced Toolbar `Resume / Pause / Stop All` disabled state with actual queue state.
 
 📄 Read the complete changelog in **[RELEASE-NOTES.md](RELEASE-NOTES.md)**.
 
@@ -168,12 +173,12 @@
 
 | Platform | Package | Installation |
 | :--- | :--- | :--- |
-| **Windows 10/11** *(Recommended)* | [`CXDownloader-Setup-1.4.1.exe`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-Setup-1.4.1.exe) | Run the standalone GUI Setup Wizard — embeds `cx-downloader.exe`, offline-ready `yt-dlp.exe`, drag-and-drop `.crx` & `.xpi` extensions, auto-installs missing `FFmpeg` + `Deno`, and sets up shortcuts & primary browser integration. |
-| **Windows 10/11** *(Portable)* | [`CXDownloader-1.4.1-windows-x64.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-1.4.1-windows-x64.zip) | Extract anywhere and double-click `cx-downloader.exe` — zero installation required. |
-| **macOS 12+** *(Universal)* | [`CXDownloader-1.4.1-macos-Universal.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.1/CXDownloader-1.4.1-macos-Universal.zip) | Drag **CX Downloader.app** to Applications (Apple Silicon + Intel). |
-| **Ubuntu / Debian / Mint** | [`cx-downloader_1.4.1_amd64.deb`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.1) | `sudo apt install ./cx-downloader_1.4.1_amd64.deb` |
-| **Fedora / RHEL / openSUSE** | [`cx-downloader-1.4.1-1.x86_64.rpm`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.1) | `sudo dnf install ./cx-downloader-1.4.1-1.x86_64.rpm` |
-| **Other Linux (x86-64)** | [`CXDownloader-1.4.1-x86_64.AppImage`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.1) | `chmod +x CXDownloader-1.4.1-x86_64.AppImage && ./CXDownloader-1.4.1-x86_64.AppImage` |
+| **Windows 10/11** *(Recommended)* | [`CXDownloader-Setup-1.4.2.exe`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-Setup-1.4.2.exe) | Run the standalone GUI Setup Wizard — embeds `cx-downloader.exe`, offline-ready `yt-dlp.exe`, drag-and-drop `.crx` & `.xpi` extensions, auto-installs missing `FFmpeg` + `Deno`, and sets up shortcuts & primary browser integration. |
+| **Windows 10/11** *(Portable)* | [`CXDownloader-1.4.2-windows-x64.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-1.4.2-windows-x64.zip) | Extract anywhere and double-click `cx-downloader.exe` — zero installation required. |
+| **macOS 12+** *(Universal)* | [`CXDownloader-1.4.2-macos-Universal.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v1.4.2/CXDownloader-1.4.2-macos-Universal.zip) | Drag **CX Downloader.app** to Applications (Apple Silicon + Intel). |
+| **Ubuntu / Debian / Mint** | [`cx-downloader_1.4.2_amd64.deb`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.2) | `sudo apt install ./cx-downloader_1.4.2_amd64.deb` |
+| **Fedora / RHEL / openSUSE** | [`cx-downloader-1.4.2-1.x86_64.rpm`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.2) | `sudo dnf install ./cx-downloader-1.4.2-1.x86_64.rpm` |
+| **Other Linux (x86-64)** | [`CXDownloader-1.4.2-x86_64.AppImage`](https://github.com/cathaxor/cx-downloader/releases/tag/v1.4.2) | `chmod +x CXDownloader-1.4.2-x86_64.AppImage && ./CXDownloader-1.4.2-x86_64.AppImage` |
 
 > Your queue, rules, and settings are stored safely in `%APPDATA%\cx_downloader` (Windows), `~/Library/Application Support/cx_downloader` (macOS), or `~/.config/cx_downloader` (Linux) and carry over automatically across upgrades.
 
@@ -198,7 +203,7 @@ No Chrome Web Store or Edge Add-ons upload is required — the extension ships d
 2. **Mozilla Firefox (Permanent Signed `.xpi` Support)**:
    - Add-on ID: `cx-downloader@cathaxor.github.io`.
    - When signed via Mozilla AMO Unlisted (`AMO_JWT_ISSUER` + `AMO_JWT_SECRET`), CX Downloader opens `CXDownloader-Firefox.xpi` directly in Firefox for permanent 1-click installation (survives restarts).
-   - Unsigned builds open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `CXDownloader-Firefox-1.4.1.xpi` (or `browser-extension-firefox/manifest.json`).
+   - Unsigned builds open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `CXDownloader-Firefox-1.4.2.xpi` (or `browser-extension-firefox/manifest.json`).
 
 **Extension Highlights:**
 - **IDM-Style Seamless Hand-Off**: Browser downloads are paused while handed to CX Downloader (along with cookies, referer, headers, and form `POST` body) and resumed cleanly in the browser if the app declines or isn't running. Hold **Alt** while clicking any link to keep it in the browser.

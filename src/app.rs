@@ -155,10 +155,10 @@ pub const DARK_PAL: Palette = Palette {
     cg_btn_bd: egui::Color32::from_rgb(0x33, 0x43, 0x5f),
     cg_box_txt: egui::Color32::from_rgb(0xf1, 0xf5, 0xf9),
     cg_hover: egui::Color32::from_rgb(0x1b, 0x25, 0x38),
-    glass_panel: egui::Color32::from_rgba_premultiplied(17, 22, 31, 245),
-    glass_surface: egui::Color32::from_rgba_premultiplied(19, 25, 36, 248),
-    glass_hover: egui::Color32::from_rgba_premultiplied(24, 34, 52, 248),
-    glass_bd: egui::Color32::from_rgba_premultiplied(43, 56, 80, 235),
+    glass_panel: egui::Color32::from_rgb(0x11, 0x16, 0x1f),
+    glass_surface: egui::Color32::from_rgb(0x13, 0x19, 0x24),
+    glass_hover: egui::Color32::from_rgb(0x18, 0x22, 0x34),
+    glass_bd: egui::Color32::from_rgb(0x27, 0x34, 0x4b),
     glass_highlight: egui::Color32::from_rgba_premultiplied(14, 18, 24, 28),
     glass_shadow: egui::Color32::from_rgba_premultiplied(0, 0, 0, 145),
 };
@@ -207,9 +207,9 @@ pub const LIGHT_PAL: Palette = Palette {
     cg_btn_bd: egui::Color32::from_rgb(0xCB, 0xD5, 0xE1),
     cg_box_txt: egui::Color32::from_rgb(0x0F, 0x17, 0x2A),
     cg_hover: egui::Color32::from_rgb(0xEB, 0xF0, 0xF7),
-    glass_panel: egui::Color32::from_rgba_premultiplied(238, 240, 242, 245),
-    glass_surface: egui::Color32::from_rgba_premultiplied(248, 248, 248, 248),
-    glass_hover: egui::Color32::from_rgba_premultiplied(230, 238, 250, 250),
+    glass_panel: egui::Color32::from_rgb(0xF8, 0xFA, 0xFC),
+    glass_surface: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    glass_hover: egui::Color32::from_rgb(0xE8, 0xEE, 0xF7),
     glass_bd: egui::Color32::from_rgb(0xD8, 0xE0, 0xEC),
     glass_highlight: egui::Color32::from_rgba_premultiplied(160, 160, 160, 160),
     glass_shadow: egui::Color32::from_rgba_premultiplied(15, 23, 42, 42),
@@ -980,6 +980,8 @@ enum ButtonId {
     VideoFormatPick(usize),
     VideoToggleSubs,
     VideoTogglePlaylist,
+    VideoToggleBatch,
+    VideoClearBatch,
     VideoCookiePick(u8),
     VideoPlToggle(usize),
     VideoPlAll,
@@ -2508,8 +2510,13 @@ pub struct CraftApp {
     video_cookies_browser: String,
     video_download_subs: bool,
     video_allow_playlist: bool,
+    video_batch_mode: bool,
+    video_batch_text: String,
     video_playlist_selected: Vec<bool>,
     video_playlist_number: bool,
+    // ---- Cached live system proxy indicator (status bar) ----
+    cached_sys_proxy: Option<String>,
+    cached_sys_proxy_at: Instant,
     // ---- Duplicate download dialog ----
     show_dup: bool,
     dup_existing_id: Option<u64>,
@@ -2768,8 +2775,12 @@ impl CraftApp {
             video_cookies_browser: String::new(),
             video_download_subs: false,
             video_allow_playlist: false,
+            video_batch_mode: false,
+            video_batch_text: String::new(),
             video_playlist_selected: Vec::new(),
             video_playlist_number: true,
+            cached_sys_proxy: crate::sysproxy::active_system_proxy_label(),
+            cached_sys_proxy_at: Instant::now(),
             show_dup: false,
             dup_existing_id: None,
             dup_download_now: true,
@@ -4630,10 +4641,34 @@ impl CraftApp {
     }
 
     pub fn start_video_analyze(&mut self) {
-        let url = self.video_url.trim().to_string();
-        if url.is_empty() {
-            self.video_error = Some("Please enter a video URL".to_string());
+        let raw_input = if self.video_batch_mode {
+            self.video_batch_text.trim().to_string()
+        } else {
+            self.video_url.trim().to_string()
+        };
+        if raw_input.is_empty() {
+            self.video_error = Some("Please enter one or more video / Instagram Reel URLs".to_string());
             return;
+        }
+        // Multi-URL / Instagram Multiple Reels instant batch mode:
+        // Whenever 2+ valid links are pasted (or in Multi-Reels mode with multiple links),
+        // load them immediately into the interactive Reels/Playlist checkbox selector!
+        let multi = crate::video::extract_multi_urls(&raw_input);
+        if multi.len() > 1 {
+            let meta = crate::video::build_multi_reel_metadata(&multi);
+            self.video_playlist_selected = vec![true; meta.playlist_entries.len()];
+            self.video_metadata = Some(meta);
+            self.video_selected_format = 0;
+            self.video_analyzing = false;
+            self.video_error = None;
+            self.video_thumbnail_tex = None;
+            return;
+        }
+        let url = multi.into_iter().next().unwrap_or(raw_input);
+        self.video_url = url.clone();
+        // Auto-enable playlist extraction for Instagram profile /reels/ collections
+        if crate::video::is_instagram_collection_url(&url) {
+            self.video_allow_playlist = true;
         }
         self.video_analyzing = true;
         self.video_status = "Preparing media engine…".to_string();
@@ -4792,7 +4827,7 @@ impl CraftApp {
             self.show_video_dialog = false;
         }
 
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if !self.video_batch_mode && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             if self.video_metadata.is_some() {
                 self.start_video_download(true);
             } else if !self.video_analyzing && !self.video_url.trim().is_empty() {
@@ -4888,26 +4923,81 @@ impl CraftApp {
                 );
                 ui.add_space(4.0);
 
-                msection(ui, "VIDEO URL");
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let btn_w = 80.0;
-                    let paste_w = 70.0;
-                    let field_w = (full - btn_w - paste_w - 16.0).max(100.0);
+                msection(
+                    ui,
+                    if self.video_batch_mode {
+                        "INSTAGRAM MULTIPLE REELS / BATCH URLS (ONE PER LINE)"
+                    } else {
+                        "VIDEO / REELS / PLAYLIST URL"
+                    },
+                );
+                if self.video_batch_mode {
+                    egui::Frame::new()
+                        .fill(pl().dm_trough)
+                        .stroke(egui::Stroke::new(1.0_f32, pl().dm_box_bd))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("video_batch_input_scroll")
+                                .max_height(82.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut self.video_batch_text)
+                                            .desired_width(full - 18.0)
+                                            .desired_rows(3)
+                                            .frame(false)
+                                            .hint_text("Paste multiple Instagram Reel links (one per line) or https://instagram.com/username/reels/"),
+                                    );
+                                });
+                        });
+                    let found_n = crate::video::extract_multi_urls(&self.video_batch_text).len();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let r_paste = mbutton(ui, &self.man, "+ Paste Link", 104.0, 28.0, false);
+                        self.hits.push((HitKind::Btn(ButtonId::VideoPaste), r_paste));
+                        let r_clr = mbutton(ui, &self.man, "Clear", 64.0, 28.0, false);
+                        self.hits.push((HitKind::Btn(ButtonId::VideoClearBatch), r_clr));
+                        let load_lbl = if found_n > 1 {
+                            format!("Load {found_n} Reels")
+                        } else {
+                            "Analyze".to_string()
+                        };
+                        let r_an = mbutton(ui, &self.man, &load_lbl, 118.0, 28.0, !self.video_analyzing && found_n > 0);
+                        self.hits.push((HitKind::Btn(ButtonId::VideoAnalyze), r_an));
+                        if found_n > 0 {
+                            ui.label(
+                                egui::RichText::new(format!("{found_n} link(s) detected"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(pl().success),
+                            );
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let btn_w = 80.0;
+                        let paste_w = 70.0;
+                        let field_w = (full - btn_w - paste_w - 16.0).max(100.0);
 
-                    let r = mfield(ui, "video_url_field", &mut self.video_url, "Paste any video, playlist, or stream URL (https://…)", field_w);
-                    self.hits.push((HitKind::Field("video_url_field"), r));
+                        let r = mfield(ui, "video_url_field", &mut self.video_url, "Paste video, playlist, or Instagram /reels/ URL (https://…)", field_w);
+                        self.hits.push((HitKind::Field("video_url_field"), r));
 
-                    let r_paste = mbutton(ui, &self.man, "Paste", paste_w, 32.0, false);
-                    self.hits.push((HitKind::Btn(ButtonId::VideoPaste), r_paste));
+                        let r_paste = mbutton(ui, &self.man, "Paste", paste_w, 32.0, false);
+                        self.hits.push((HitKind::Btn(ButtonId::VideoPaste), r_paste));
 
-                    let r_an = mbutton(ui, &self.man, "Analyze", btn_w, 32.0, !self.video_analyzing && self.video_metadata.is_none());
-                    self.hits.push((HitKind::Btn(ButtonId::VideoAnalyze), r_an));
-                });
+                        let r_an = mbutton(ui, &self.man, "Analyze", btn_w, 32.0, !self.video_analyzing && self.video_metadata.is_none());
+                        self.hits.push((HitKind::Btn(ButtonId::VideoAnalyze), r_an));
+                    });
+                }
 
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    let r_batch = mchip(ui, &self.man, "Instagram Multi-Reels", self.video_batch_mode);
+                    self.hits.push((HitKind::Btn(ButtonId::VideoToggleBatch), r_batch));
+
                     let r_pl = mchip(ui, &self.man, "Playlist Mode", self.video_allow_playlist);
                     self.hits.push((HitKind::Btn(ButtonId::VideoTogglePlaylist), r_pl));
 
@@ -4930,6 +5020,15 @@ impl CraftApp {
                     }
                 });
 
+                // Scrollable body keeps the footer buttons ("Download Now" / "Close")
+                // permanently visible even with large playlists, multi-reel lists, or 720p screens.
+                let body_max_h = (ctx.screen_rect().height() * 0.88 - 250.0).clamp(160.0, 480.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("video_modal_body_scroll")
+                    .max_height(body_max_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                let outer_clip = ui.clip_rect();
                 if self.video_analyzing {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -4988,7 +5087,7 @@ impl CraftApp {
                                         rect.center(),
                                         egui::Align2::CENTER_CENTER,
                                         MI_SLIDESHOW,
-                                        egui::FontId::proportional(22.0),
+                                        crate::fonts::icon(24.0),
                                         pl().dim,
                                     );
                                 }
@@ -5018,7 +5117,7 @@ impl CraftApp {
                                     if meta.playlist_entries.len() > 1 {
                                         ui.label(
                                             egui::RichText::new(format!(
-                                                "Playlist detected: {} videos will be queued",
+                                                "Collection detected: {} videos / reels ready",
                                                 meta.playlist_entries.len()
                                             ))
                                             .size(11.0)
@@ -5041,18 +5140,21 @@ impl CraftApp {
                         msection(
                             ui,
                             &format!(
-                                "PLAYLIST SELECTOR ({sel_n} / {} SELECTED)",
+                                "REELS / PLAYLIST SELECTOR ({sel_n} / {} SELECTED)",
                                 meta.playlist_entries.len()
                             ),
                         );
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                             let r_all = mchip(ui, &self.man, "Select All", sel_n == meta.playlist_entries.len());
-                            self.hits.push((HitKind::Btn(ButtonId::VideoPlAll), r_all));
+                            let c_all = r_all.intersect(outer_clip);
+                            if c_all.height() > 2.0 { self.hits.push((HitKind::Btn(ButtonId::VideoPlAll), c_all)); }
                             let r_none = mchip(ui, &self.man, "Select None", sel_n == 0);
-                            self.hits.push((HitKind::Btn(ButtonId::VideoPlNone), r_none));
+                            let c_none = r_none.intersect(outer_clip);
+                            if c_none.height() > 2.0 { self.hits.push((HitKind::Btn(ButtonId::VideoPlNone), c_none)); }
                             let r_num = mchip(ui, &self.man, "Number files (01 - Title)", self.video_playlist_number);
-                            self.hits.push((HitKind::Btn(ButtonId::VideoPlNumber), r_num));
+                            let c_num = r_num.intersect(outer_clip);
+                            if c_num.height() > 2.0 { self.hits.push((HitKind::Btn(ButtonId::VideoPlNumber), c_num)); }
                         });
                         ui.add_space(4.0);
                         egui::Frame::new()
@@ -5065,13 +5167,18 @@ impl CraftApp {
                                     .id_salt("video_playlist_picker")
                                     .max_height(132.0)
                                     .show(ui, |ui| {
+                                        let list_clip = ui.clip_rect().intersect(outer_clip);
                                         for (idx, entry) in meta.playlist_entries.iter().enumerate() {
                                             let checked = self.video_playlist_selected.get(idx).copied().unwrap_or(true);
                                             let (row_r, _) = ui.allocate_exact_size(
-                                                egui::vec2((full - 24.0).max(160.0), 22.0),
+                                                egui::vec2((full - 32.0).max(160.0), 22.0),
                                                 egui::Sense::hover(),
                                             );
-                                            let hov = self.man.hover(&row_r);
+                                            let vis = row_r.intersect(list_clip);
+                                            if vis.height() <= 1.0 {
+                                                continue;
+                                            }
+                                            let hov = self.man.hover(&vis);
                                             if hov {
                                                 ui.painter().rect_filled(row_r, 4.0, pl().surface);
                                             }
@@ -5110,7 +5217,7 @@ impl CraftApp {
                                                 egui::FontId::proportional(11.5),
                                                 if checked { pl().txt } else { pl().dim },
                                             );
-                                            self.hits.push((HitKind::Btn(ButtonId::VideoPlToggle(idx)), row_r));
+                                            self.hits.push((HitKind::Btn(ButtonId::VideoPlToggle(idx)), vis));
                                         }
                                     });
                             });
@@ -5123,28 +5230,43 @@ impl CraftApp {
                         for (idx, fmt) in meta.formats.iter().enumerate() {
                             let is_sel = self.video_selected_format == idx;
                             let r = mchip(ui, &self.man, &fmt.label, is_sel);
-                            self.hits.push((HitKind::Btn(ButtonId::VideoFormatPick(idx)), r));
+                            let vis = r.intersect(outer_clip);
+                            if vis.height() > 2.0 {
+                                self.hits.push((HitKind::Btn(ButtonId::VideoFormatPick(idx)), vis));
+                            }
                         }
                     });
 
-                    ui.add_space(6.0);
-                    msection(ui, "FILE NAME");
-                    let r_fn = mfield(ui, "video_fn_field", &mut self.video_filename, "filename.mp4", full);
-                    self.hits.push((HitKind::Field("video_fn_field"), r_fn));
+                    if meta.playlist_entries.len() <= 1 {
+                        ui.add_space(6.0);
+                        msection(ui, "FILE NAME");
+                        let r_fn = mfield(ui, "video_fn_field", &mut self.video_filename, "filename.mp4", (full - 8.0).max(160.0));
+                        let vis = r_fn.intersect(outer_clip);
+                        if vis.height() > 2.0 {
+                            self.hits.push((HitKind::Field("video_fn_field"), vis));
+                        }
+                    }
 
                     ui.add_space(4.0);
                     msection(ui, "SAVE FOLDER");
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let btn_w = 80.0;
-                        let field_w = (full - btn_w - 8.0).max(100.0);
+                        let field_w = (full - btn_w - 16.0).max(100.0);
                         let r_dir = mfield(ui, "video_dir_field", &mut self.video_save_dir, "Save directory", field_w);
-                        self.hits.push((HitKind::Field("video_dir_field"), r_dir));
+                        let vis_d = r_dir.intersect(outer_clip);
+                        if vis_d.height() > 2.0 {
+                            self.hits.push((HitKind::Field("video_dir_field"), vis_d));
+                        }
 
                         let r_fld = mbutton(ui, &self.man, "Browse…", btn_w, 32.0, false);
-                        self.hits.push((HitKind::Btn(ButtonId::VideoFolder), r_fld));
+                        let vis_f = r_fld.intersect(outer_clip);
+                        if vis_f.height() > 2.0 {
+                            self.hits.push((HitKind::Btn(ButtonId::VideoFolder), vis_f));
+                        }
                     });
                 }
+                    });
 
                 ui.add_space(10.0);
                 ui.separator();
@@ -5245,12 +5367,17 @@ impl CraftApp {
             return;
         };
         let mut open = true;
+        let dup_w = modal_width(ctx, 480.0);
         egui::Window::new(crate::i18n::t("Duplicate Download"))
+            .id(egui::Id::new("dup_download_modal"))
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([460.0, 210.0])
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_width(dup_w)
+            .max_width(dup_w)
             .frame(modal_frame())
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -5266,21 +5393,22 @@ impl CraftApp {
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.label(egui::RichText::new(&name).size(12.5).strong().color(pl().txt));
                         ui.label(egui::RichText::new(format!("Status: {status_lbl}")).size(11.0).color(pl().dim));
-                        ui.label(egui::RichText::new(&path_str).size(10.5).color(pl().dim));
+                        ui.add(egui::Label::new(egui::RichText::new(&path_str).size(10.5).color(pl().dim)).wrap());
                     });
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                     let open_lbl = if exists { "Open Existing" } else { "Open Folder" };
-                    let r_open = mbutton(ui, &self.man, open_lbl, 118.0, 32.0, true);
+                    let r_open = mbutton(ui, &self.man, open_lbl, 114.0, 32.0, true);
                     self.hits.push((HitKind::Btn(ButtonId::DupOpen), r_open));
-                    let r_over = mbutton(ui, &self.man, "Re-download", 112.0, 32.0, false);
+                    let r_over = mbutton(ui, &self.man, "Re-download", 104.0, 32.0, false);
                     self.hits.push((HitKind::Btn(ButtonId::DupOverwrite), r_over));
-                    let r_copy = mbutton(ui, &self.man, "Download as Copy", 132.0, 32.0, false);
+                    let r_copy = mbutton(ui, &self.man, "Download as Copy", 128.0, 32.0, false);
                     self.hits.push((HitKind::Btn(ButtonId::DupCopy), r_copy));
-                    let r_cancel = mbutton(ui, &self.man, "Cancel", 74.0, 32.0, false);
+                    let r_cancel = mbutton(ui, &self.man, "Cancel", 72.0, 32.0, false);
                     self.hits.push((HitKind::Btn(ButtonId::DupCancel), r_cancel));
                 });
             });
@@ -5306,36 +5434,42 @@ impl CraftApp {
             return;
         }
         let mut open = true;
+        let trim_w = modal_width(ctx, 450.0);
         egui::Window::new(crate::i18n::t("Trim video / audio…"))
+            .id(egui::Id::new("trim_media_modal"))
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([430.0, 240.0])
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_width(trim_w)
+            .max_width(trim_w)
             .frame(modal_frame())
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(egui::RichText::new(&name).size(12.5).strong().color(pl().txt));
+                ui.add(egui::Label::new(egui::RichText::new(&name).size(12.5).strong().color(pl().txt)).wrap());
                 ui.label(
                     egui::RichText::new("Enter timestamps as HH:MM:SS, MM:SS, or seconds. Leave End empty to keep until the end.")
                         .size(11.0)
                         .color(pl().dim),
                 );
+                let field_w = ((ui.available_width() - 12.0) * 0.5).clamp(120.0, 200.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     ui.vertical(|ui| {
                         msection(ui, "START TIME");
-                        let r_s = mfield(ui, "trim_start_field", &mut self.trim_start, "00:00:00", 180.0);
+                        let r_s = mfield(ui, "trim_start_field", &mut self.trim_start, "00:00:00", field_w);
                         self.hits.push((HitKind::Field("trim_start_field"), r_s));
                     });
                     ui.vertical(|ui| {
                         msection(ui, "END TIME");
-                        let r_e = mfield(ui, "trim_end_field", &mut self.trim_end, "00:00:30", 180.0);
+                        let r_e = mfield(ui, "trim_end_field", &mut self.trim_end, "00:00:30", field_w);
                         self.hits.push((HitKind::Field("trim_end_field"), r_e));
                     });
                 });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                     let r_cp = mchip(ui, &self.man, "Fast stream copy (no re-encode)", self.trim_fast_copy);
                     self.hits.push((HitKind::Btn(ButtonId::TrimToggleCopy), r_cp));
                     let r_au = mchip(ui, &self.man, "Export audio only (MP3)", self.trim_audio_only);
@@ -5343,6 +5477,7 @@ impl CraftApp {
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     let r_go = mbutton(ui, &self.man, "Trim & Save", 120.0, 32.0, true);
                     self.hits.push((HitKind::Btn(ButtonId::TrimRun), r_go));
                     let r_can = mbutton(ui, &self.man, "Cancel", 80.0, 32.0, false);
@@ -8503,6 +8638,25 @@ impl eframe::App for CraftApp {
                                     .color(pl().secondary),
                             );
                         }
+                        if self.cached_sys_proxy_at.elapsed() >= std::time::Duration::from_secs(3) {
+                            self.cached_sys_proxy_at = Instant::now();
+                            self.cached_sys_proxy = crate::sysproxy::active_system_proxy_label();
+                        }
+                        let active_proxy_badge = crate::sysproxy::normalize_proxy_url(&self.proxy_url)
+                            .or_else(|| self.cached_sys_proxy.clone());
+                        if let Some(p_lbl) = active_proxy_badge {
+                            let short = if p_lbl.len() > 28 {
+                                format!("{}…", &p_lbl[..28])
+                            } else {
+                                p_lbl.clone()
+                            };
+                            ui.label(
+                                egui::RichText::new(format!("● Proxy: {short}"))
+                                    .size(11.0)
+                                    .color(pl().secondary),
+                            )
+                            .on_hover_text(format!("Active Proxy / VPN route: {p_lbl}"));
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (q_txt, q_col) = if self.queue_running {
                                 ("● Queue: running", pl().success)
@@ -8572,6 +8726,7 @@ impl eframe::App for CraftApp {
                         .max_height(list_h)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            let side_clip = ui.clip_rect();
                             ui.spacing_mut().item_spacing.y = 1.0;
                             let nav = |ui: &mut egui::Ui,
                                        hits: &mut Vec<(HitKind, egui::Rect)>,
@@ -8592,7 +8747,10 @@ impl eframe::App for CraftApp {
                                     dot,
                                     key,
                                 );
-                                hits.push((HitKind::SideRow(key.to_string()), r));
+                                let vis = r.intersect(side_clip);
+                                if vis.height() > 2.0 {
+                                    hits.push((HitKind::SideRow(key.to_string()), vis));
+                                }
                             };
                             nav(
                                 ui,
@@ -8608,7 +8766,10 @@ impl eframe::App for CraftApp {
                             ui.add_space(10.0);
                             let hdr =
                                 side_section(ui, &self.man, "Categories", self.cats_open);
-                            self.hits.push((HitKind::SideToggle(0), hdr));
+                            let vis_c = hdr.intersect(side_clip);
+                            if vis_c.height() > 2.0 {
+                                self.hits.push((HitKind::SideToggle(0), vis_c));
+                            }
                             ui.add_space(2.0);
                             if self.cats_open {
                                 for (key, icon, label) in cats {
@@ -8629,7 +8790,10 @@ impl eframe::App for CraftApp {
                             ui.add_space(10.0);
                             let hdr =
                                 side_section(ui, &self.man, "Status", self.status_open);
-                            self.hits.push((HitKind::SideToggle(1), hdr));
+                            let vis_s = hdr.intersect(side_clip);
+                            if vis_s.height() > 2.0 {
+                                self.hits.push((HitKind::SideToggle(1), vis_s));
+                            }
                             ui.add_space(2.0);
                             if self.status_open {
                                 for (key, icon, label, n, dot) in statuses {
@@ -8655,8 +8819,11 @@ impl eframe::App for CraftApp {
                                     false,
                                     "Unfinished",
                                 );
-                                self.hits
-                                    .push((HitKind::SideRow("Unfinished".to_string()), r));
+                                let vis_u = r.intersect(side_clip);
+                                if vis_u.height() > 2.0 {
+                                    self.hits
+                                        .push((HitKind::SideRow("Unfinished".to_string()), vis_u));
+                                }
                             }
                         });
                     // ---- pinned footer (`.sidebar-footer`) ----
@@ -8691,10 +8858,13 @@ impl eframe::App for CraftApp {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // ---- toolbar strip: primary CTA + labeled actions + Settings ----
                 let n_checked = self.selected_ids().len();
+                let has_active = !self.tasks.is_empty();
+                let has_resumable = n_checked > 0
+                    || self.downloads.iter().any(|d| matches!(d.status, Status::Paused | Status::Failed(_)));
                 let mut tools: Vec<(ToolId, &str, &str, bool, &str)> = Vec::new();
-                tools.push((ToolId::ResumeSel, MI_PLAY_CIRCLE, crate::i18n::t("Resume"), true, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
-                tools.push((ToolId::StopSel, MI_PAUSE_CIRCLE, crate::i18n::t("Pause"), true, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
-                tools.push((ToolId::StopAll, MI_STOP_CIRCLE, crate::i18n::t("Stop All"), true, crate::i18n::t("Pause every active download now")));
+                tools.push((ToolId::ResumeSel, MI_PLAY_CIRCLE, crate::i18n::t("Resume"), has_resumable, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
+                tools.push((ToolId::StopSel, MI_PAUSE_CIRCLE, crate::i18n::t("Pause"), has_active, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
+                tools.push((ToolId::StopAll, MI_STOP_CIRCLE, crate::i18n::t("Stop All"), has_active, crate::i18n::t("Pause every active download now")));
                 tools.push((ToolId::Delete, MI_DELETE_OUTLINE, crate::i18n::t("Delete"), n_checked > 0, crate::i18n::t("Remove the checked rows from the list")));
                 tools.push((ToolId::VideoDl, MI_ONDEMAND_VIDEO, crate::i18n::t("Video"), true, crate::i18n::t("Download YouTube & Instagram videos, Shorts, and Reels")));
                 tools.push((ToolId::Queues, MI_LIST_BULLETED, crate::i18n::t("Queues"), true, crate::i18n::t("Queues: start, stop, schedule (also in Tasks)")));
@@ -8788,7 +8958,7 @@ impl eframe::App for CraftApp {
                         });
                         ui.add_space(14.0);
                         ui.label(
-                            egui::RichText::new("32× Segmented Engine  ·  30+ Video Platforms  ·  BitTorrent & Magnet  ·  Debrid & Remote")
+                            egui::RichText::new("64× Segmented Engine  ·  1,800+ Sites & IG Reels  ·  BitTorrent  ·  Hosters  ·  Debrid")
                                 .size(11.0)
                                 .color(pl().dim.gamma_multiply(0.75)),
                         );
@@ -9174,6 +9344,7 @@ impl eframe::App for CraftApp {
             || self.show_video_dialog
             || self.show_dup
             || self.show_trim
+            || self.zip_pick.is_some()
             || self.show_about
             || self.details_id.is_some()
         {
@@ -9869,9 +10040,11 @@ impl eframe::App for CraftApp {
             let mut fetch = false;
             let p = self.zip_pick.as_mut().unwrap();
             egui::Window::new(format!("ZIP contents - {}", p.name))
+                .order(egui::Order::Foreground)
                 .open(&mut open)
                 .collapsible(false)
                 .default_width(560.0)
+                .frame(modal_frame())
                 .show(ctx, |ui| {
                     ui.label(&p.status);
                     if !p.entries.is_empty() {
@@ -10056,6 +10229,7 @@ impl eframe::App for CraftApp {
                         egui::ScrollArea::vertical()
                             .max_height(132.0)
                             .show(ui, |ui| {
+                                let q_clip = ui.clip_rect();
                                 for (i, id) in order.iter().take(24).enumerate() {
                                     let row = self.downloads.iter().find(|d| d.id == *id);
                                     let mut name = row
@@ -10080,9 +10254,15 @@ impl eframe::App for CraftApp {
                                             |ui| {
                                                 ui.spacing_mut().item_spacing.x = 4.0;
                                                 let r = mbutton(ui, &self.man, "Down", 40.0, 22.0, false);
-                                                self.hits.push((HitKind::QMove(*id, 1), r));
+                                                let vis = r.intersect(q_clip);
+                                                if vis.height() > 2.0 {
+                                                    self.hits.push((HitKind::QMove(*id, 1), vis));
+                                                }
                                                 let r = mbutton(ui, &self.man, "Up", 32.0, 22.0, false);
-                                                self.hits.push((HitKind::QMove(*id, -1), r));
+                                                let vis = r.intersect(q_clip);
+                                                if vis.height() > 2.0 {
+                                                    self.hits.push((HitKind::QMove(*id, -1), vis));
+                                                }
                                             },
                                         );
                                     });
@@ -11507,11 +11687,37 @@ impl CraftApp {
                     if let Ok(t) = cb.get_text() {
                         let t = t.trim().to_string();
                         if !t.is_empty() {
-                            self.video_url = t;
-                            self.start_video_analyze();
+                            let multi = crate::video::extract_multi_urls(&t);
+                            if self.video_batch_mode || multi.len() > 1 {
+                                self.video_batch_mode = true;
+                                if !self.video_batch_text.trim().is_empty() && !self.video_batch_text.ends_with('\n') {
+                                    self.video_batch_text.push('\n');
+                                }
+                                self.video_batch_text.push_str(&t);
+                                self.video_batch_text.push('\n');
+                                if multi.len() > 1 {
+                                    self.start_video_analyze();
+                                }
+                            } else {
+                                self.video_url = t;
+                                self.start_video_analyze();
+                            }
                         }
                     }
                 }
+            }
+            ButtonId::VideoToggleBatch => {
+                self.video_batch_mode = !self.video_batch_mode;
+                if self.video_batch_mode && self.video_batch_text.trim().is_empty() && !self.video_url.trim().is_empty() {
+                    self.video_batch_text = format!("{}\n", self.video_url.trim());
+                }
+                self.video_error = None;
+            }
+            ButtonId::VideoClearBatch => {
+                self.video_batch_text.clear();
+                self.video_metadata = None;
+                self.video_playlist_selected.clear();
+                self.video_error = None;
             }
             ButtonId::VideoAnalyze => self.start_video_analyze(),
             ButtonId::VideoFolder => {
@@ -12157,6 +12363,7 @@ impl CraftApp {
             || self.show_video_dialog
             || self.show_dup
             || self.show_trim
+            || self.zip_pick.is_some()
             || self.show_about
             || self.details_id.is_some();
         let mut hover_dbg = "-".to_string();

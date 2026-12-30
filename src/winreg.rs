@@ -9,11 +9,42 @@ pub mod native {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW,
-        RegQueryValueExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+        RegQueryValueExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
     };
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// Read a 32-bit unsigned integer (REG_DWORD) from HKCU.
+    pub fn get_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
+        unsafe {
+            let subkey_w = to_wide(subkey);
+            let mut hkey = std::mem::zeroed();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey)
+                != ERROR_SUCCESS
+            {
+                return None;
+            }
+            let value_w = to_wide(value_name);
+            let mut val_type = 0u32;
+            let mut data = 0u32;
+            let mut data_len = std::mem::size_of::<u32>() as u32;
+            let res = RegQueryValueExW(
+                hkey,
+                value_w.as_ptr(),
+                std::ptr::null_mut(),
+                &mut val_type,
+                &mut data as *mut u32 as *mut u8,
+                &mut data_len,
+            );
+            RegCloseKey(hkey);
+            if res == ERROR_SUCCESS && val_type == REG_DWORD && data_len == 4 {
+                Some(data)
+            } else {
+                None
+            }
+        }
     }
 
     /// Read a string (REG_SZ / REG_EXPAND_SZ) from HKCU.

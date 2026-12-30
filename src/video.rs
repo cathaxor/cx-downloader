@@ -47,10 +47,166 @@ pub struct VideoMetadata {
     pub playlist_entries: Vec<PlaylistEntry>,
 }
 
-/// Returns true if the URL appears to reference a video/audio playlist.
+/// Returns true if the URL points to an Instagram profile, reels tab, or audio
+/// collection (multiple reels) rather than a single reel/post.
+pub fn is_instagram_collection_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if !host_is(&host, "instagram.com") {
+        return false;
+    }
+    let segs: Vec<&str> = parsed
+        .path_segments()
+        .map(|s| s.filter(|p| !p.is_empty()).collect())
+        .unwrap_or_default();
+    if segs.is_empty() {
+        return false;
+    }
+    let first = segs[0].to_ascii_lowercase();
+    // Single items: /reel/<id>, /p/<id>, /tv/<id>, /reels/<id> (single reel permalink)
+    if matches!(first.as_str(), "reel" | "p" | "tv") {
+        return false;
+    }
+    if first == "reels" {
+        // /reels/audio/<id> is a multi-reel collection; /reels/<shortcode> is a single reel.
+        return segs.get(1).is_some_and(|s| s.eq_ignore_ascii_case("audio"));
+    }
+    // Profile or profile tabs: /<username>/, /<username>/reels/, /<username>/tagged/, /<username>/saved/
+    if matches!(first.as_str(), "explore" | "accounts" | "direct" | "stories") {
+        return first == "stories" && segs.len() >= 2;
+    }
+    segs.len() == 1
+        || segs
+            .get(1)
+            .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "reels" | "tagged" | "saved" | "feed"))
+}
+
+/// Extract and deduplicate all `http://` / `https://` URLs from multi-line or
+/// space/comma-separated user input (ideal for pasting multiple Instagram Reels).
+pub fn extract_multi_urls(input: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for token in input.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        let cleaned = token.trim().trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')'));
+        if !(cleaned.starts_with("http://") || cleaned.starts_with("https://")) {
+            continue;
+        }
+        if let Ok(u) = url::Url::parse(cleaned) {
+            let s = u.to_string();
+            if seen.insert(s.clone()) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// Friendly fallback title for an Instagram Reel / Post URL in batch mode.
+pub fn batch_entry_title(url: &str, idx: usize) -> String {
+    if let Ok(u) = url::Url::parse(url) {
+        let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+        let segs: Vec<&str> = u
+            .path_segments()
+            .map(|s| s.filter(|p| !p.is_empty()).collect())
+            .unwrap_or_default();
+        if host_is(&host, "instagram.com") {
+            if let Some(code) = segs
+                .windows(2)
+                .find_map(|w| matches!(w[0], "reel" | "reels" | "p" | "tv").then_some(w[1]))
+            {
+                return format!("Instagram Reel ({code})");
+            }
+            if let Some(user) = segs.first() {
+                return format!("Instagram @{user} #{:02}", idx + 1);
+            }
+        }
+        if let Some(last) = segs.last() {
+            if !last.is_empty() {
+                return format!("{host} — {last}");
+            }
+        }
+    }
+    format!("Video #{:02}", idx + 1)
+}
+
+/// Build an instant selectable `VideoMetadata` batch when the user pastes
+/// multiple Instagram Reel or video URLs at once (zero wait before queueing).
+pub fn build_multi_reel_metadata(urls: &[String]) -> VideoMetadata {
+    let all_ig = !urls.is_empty() && urls.iter().all(|u| is_instagram_url(u));
+    let entries: Vec<PlaylistEntry> = urls
+        .iter()
+        .enumerate()
+        .map(|(i, u)| PlaylistEntry {
+            url: u.clone(),
+            title: batch_entry_title(u, i),
+            duration_secs: 0,
+        })
+        .collect();
+    let title = if all_ig {
+        format!("Instagram Reels Batch ({} reels)", entries.len())
+    } else {
+        format!("Multi-Video Batch ({} links)", entries.len())
+    };
+    let uploader = if all_ig {
+        "Instagram Reels".to_string()
+    } else {
+        "Batch Queue".to_string()
+    };
+    let formats = vec![
+        VideoFormatOption {
+            label: "Best Available Quality (MP4)".to_string(),
+            quality_tag: "best".to_string(),
+            height: None,
+            ext: "mp4".to_string(),
+            is_audio_only: false,
+            approx_bytes: None,
+        },
+        VideoFormatOption {
+            label: "1080p · Full HD (MP4)".to_string(),
+            quality_tag: "1080p".to_string(),
+            height: Some(1080),
+            ext: "mp4".to_string(),
+            is_audio_only: false,
+            approx_bytes: None,
+        },
+        VideoFormatOption {
+            label: "720p · HD (MP4)".to_string(),
+            quality_tag: "720p".to_string(),
+            height: Some(720),
+            ext: "mp4".to_string(),
+            is_audio_only: false,
+            approx_bytes: None,
+        },
+        VideoFormatOption {
+            label: "Audio Only · MP3 (320k)".to_string(),
+            quality_tag: "audio:mp3".to_string(),
+            height: None,
+            ext: "mp3".to_string(),
+            is_audio_only: true,
+            approx_bytes: None,
+        },
+    ];
+    VideoMetadata {
+        url: urls.first().cloned().unwrap_or_default(),
+        title,
+        uploader,
+        duration_secs: 0,
+        thumbnail_url: String::new(),
+        formats,
+        playlist_entries: entries,
+    }
+}
+
+/// Returns true if the URL appears to reference a video/audio playlist or
+/// Instagram Reels profile/collection.
 pub fn is_playlist_url(url: &str) -> bool {
     let low = url.trim().to_ascii_lowercase();
-    low.contains("list=") || low.contains("/playlist") || low.contains("/sets/")
+    low.contains("list=")
+        || low.contains("/playlist")
+        || low.contains("/sets/")
+        || is_instagram_collection_url(url)
 }
 
 /// Formats seconds into human-readable duration like "3:25" or "1:15:30".
@@ -209,7 +365,7 @@ where
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let playlist_mode = vopts.allow_playlist && is_playlist_url(url);
+    let playlist_mode = (vopts.allow_playlist && is_playlist_url(url)) || is_instagram_collection_url(url);
     if playlist_mode {
         cmd.arg("--flat-playlist").arg("--dump-single-json");
     } else {
@@ -370,12 +526,16 @@ pub fn parse_ytdlp_json(url: &str, v: &serde_json::Value) -> Result<VideoMetadat
             let entry_url = entry
                 .get("webpage_url")
                 .or_else(|| entry.get("url"))
+                .or_else(|| entry.get("id"))
                 .and_then(|x| x.as_str())
                 .map(|raw| {
                     if raw.starts_with("http://") || raw.starts_with("https://") {
                         raw.to_string()
                     } else if is_youtube_url(url) {
                         format!("https://www.youtube.com/watch?v={raw}")
+                    } else if is_instagram_url(url) {
+                        let code = raw.trim_matches('/');
+                        format!("https://www.instagram.com/reel/{code}/")
                     } else {
                         raw.to_string()
                     }
@@ -472,10 +632,14 @@ pub async fn fetch_thumbnail_rgba(url: &str) -> Result<(Vec<u8>, u32, u32)> {
     }
     let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
     let proxy = crate::model::ui_pref_str("proxy_url", "");
-    if !proxy.trim().is_empty() {
-        if let Ok(p) = reqwest::Proxy::all(proxy.trim()) {
+    if let Some(norm) = crate::sysproxy::normalize_proxy_url(&proxy) {
+        if let Ok(p) = reqwest::Proxy::all(&norm) {
             b = b.proxy(p);
         }
+    } else {
+        b = b.proxy(reqwest::Proxy::custom(|u| {
+            crate::sysproxy::proxy_for(u.as_str()).and_then(|p| reqwest::Url::parse(&p).ok())
+        }));
     }
     let client = b.build()?;
     let mut resp = client.get(url).send().await?;
@@ -610,5 +774,36 @@ mod tests {
         assert_eq!(meta.playlist_entries.len(), 2);
         assert_eq!(meta.playlist_entries[0].url, "https://www.youtube.com/watch?v=vid1");
         assert_eq!(meta.playlist_entries[1].title, "Lesson 2");
+    }
+
+    #[test]
+    fn test_instagram_multi_reels_detection_and_batch() {
+        assert!(is_instagram_collection_url("https://www.instagram.com/natgeo/reels/"));
+        assert!(is_instagram_collection_url("https://instagram.com/natgeo/"));
+        assert!(is_instagram_collection_url("https://www.instagram.com/reels/audio/123456789/"));
+        assert!(!is_instagram_collection_url("https://www.instagram.com/reel/C8xYz123AbC/"));
+        assert!(!is_instagram_collection_url("https://www.instagram.com/p/C8xYz123AbC/"));
+        assert!(is_playlist_url("https://www.instagram.com/natgeo/reels/"));
+
+        let pasted = "https://www.instagram.com/reel/AAA111/\nhttps://www.instagram.com/reel/BBB222/, https://www.instagram.com/reel/AAA111/";
+        let urls = extract_multi_urls(pasted);
+        assert_eq!(urls.len(), 2);
+        let batch = build_multi_reel_metadata(&urls);
+        assert_eq!(batch.playlist_entries.len(), 2);
+        assert!(batch.title.contains("Instagram Reels Batch"));
+        assert_eq!(batch.playlist_entries[0].title, "Instagram Reel (AAA111)");
+        assert_eq!(batch.formats.last().unwrap().quality_tag, "audio:mp3");
+
+        let ig_flat = serde_json::json!({
+            "title": "natgeo Reels",
+            "uploader": "natgeo",
+            "entries": [
+                { "id": "C9abc123", "title": "Ocean Wave" },
+                { "webpage_url": "https://www.instagram.com/reel/C9def456/", "title": "Mountain" }
+            ]
+        });
+        let parsed = parse_ytdlp_json("https://www.instagram.com/natgeo/reels/", &ig_flat).unwrap();
+        assert_eq!(parsed.playlist_entries.len(), 2);
+        assert_eq!(parsed.playlist_entries[0].url, "https://www.instagram.com/reel/C9abc123/");
     }
 }

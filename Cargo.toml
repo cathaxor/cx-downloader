@@ -1,6 +1,6 @@
 [package]
 name = "cx-downloader"
-version = "1.4.1"
+version = "1.4.2"
 edition = "2021"
 description = "CX Downloader — a fast, modern, offline-first download manager (egui GUI + CLI)"
 license = "MIT"
@@ -33,7 +33,7 @@ cx-engine = { path = "crates/cx-engine", version = "0.1.0" }
 eframe = "0.32"
 egui = "0.32"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream", "json", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream", "json", "http2", "socks"] }
 md-5 = "0.10"
 # FTPS: the same TLS stack reqwest already uses (ring, native roots).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
