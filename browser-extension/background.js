@@ -18,6 +18,17 @@ const EXT_VER = (() => {
   catch (e) { return "1.2.1"; }
 })();
 
+// Set to `true` ONLY in the Chrome Web Store build (`scripts/build-cws.ps1`)
+// to comply with Chrome Web Store's YouTube downloading restriction.
+const CWS_RESTRICTED = false;
+function isStoreRestrictedHost(url) {
+  if (!CWS_RESTRICTED || !url) return false;
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return /(?:^|\.)(?:youtube\.com|youtu\.be|googlevideo\.com|youtube-nocookie\.com|ytimg\.com)$/.test(h);
+  } catch (e) { return false; }
+}
+
 // Never observe, sniff, or interfere with traffic initiated by VPNs or any other extension.
 function isExtensionRequest(details) {
   if (!details) return false;
@@ -202,6 +213,11 @@ function stripFbSlice(url) {
 
 async function sendToHost(url, filename, extra) {
   try {
+    if (typeof isStoreRestrictedHost === "function"
+        && (isStoreRestrictedHost(url) || isStoreRestrictedHost(extra && (extra.pageUrl || extra.referer)))) {
+      lastHostError = "Downloading from YouTube is disabled in the Chrome Web Store edition per store policy.";
+      return false;
+    }
     url = stripFbSlice(url);
     if (typeof DCRank !== "undefined" && DCRank.isVimeoAdaptive(url)) {
       // The captured document is the exact iframe which requested this
@@ -757,6 +773,7 @@ try {
     chrome.webRequest.onHeadersReceived.addListener(
       (details) => {
         if (isExtensionRequest(details) || details.tabId < 0) return;
+        if (isStoreRestrictedHost(details.url) || isStoreRestrictedHost(details.initiator) || isStoreRestrictedHost(details.documentUrl)) return;
         if (details.tabId >= 0) {
           if (details.type === "main_frame" || details.type === "sub_frame") noteTabOrigin(details.tabId, details.url);
           if (details.initiator) noteTabOrigin(details.tabId, details.initiator);
@@ -835,9 +852,10 @@ async function sendToHostPing() {
   await syncBrowserDownloadUI();
 }
 
-// Pages where "Download video with Download Craft" is also on the page menu.
+// Pages where "Download video with CX Downloader" is also on the page menu.
 const VIDEO_SITE_PATTERNS = [
-  "*://*.youtube.com/*", "*://*.facebook.com/*", "*://*.instagram.com/*", "*://*.tiktok.com/*",
+  ...(CWS_RESTRICTED ? [] : ["*://*.youtube.com/*"]),
+  "*://*.facebook.com/*", "*://*.instagram.com/*", "*://*.tiktok.com/*",
   "*://*.x.com/*", "*://x.com/*", "*://*.twitter.com/*", "*://*.reddit.com/*", "*://*.vimeo.com/*", "*://vimeo.com/*",
 ];
 
@@ -1096,6 +1114,7 @@ async function performBrowserCapture(item) {
   const cfg = await settings();
   const url = item.finalUrl || item.url;
   if (!url || !/^https?:\/\//i.test(url)) return; // blobs/data stay in browser
+  if (typeof isStoreRestrictedHost === "function" && (isStoreRestrictedHost(url) || isStoreRestrictedHost(item.referrer))) return;
   if (!cfg.autoCapture) return;
   // Ignore already finished or historical downloads from prior browser sessions
   if (item.state && item.state !== "in_progress") return;
@@ -1809,8 +1828,9 @@ function notifyUser(id, title, message) {
 // A media URL the extension can download by itself (not a web page).
 function browserCanTake(c) {
   if (!c || !/^https?:\/\//i.test(c.url)) return false;
+  if (isStoreRestrictedHost(c.url) || isStoreRestrictedHost(c.pageUrl)) return false;
   if (c.pairUrl || c.mime) return true;
-  return typeof DCRank !== "undefined" && (DCRank.isPlaylistUrl(c.url) || /\.(mp4|webm|mkv|mov|m4v|mp3|m4a|aac|ogg|opus|flac|wav)(\?|#|$)/i.test(c.url.split("?")[0]) || /googlevideo\.com\//i.test(c.url));
+  return typeof DCRank !== "undefined" && (DCRank.isPlaylistUrl(c.url) || /\.(mp4|webm|mkv|mov|m4v|mp3|m4a|aac|ogg|opus|flac|wav)(\?|#|$)/i.test(c.url.split("?")[0]) || (!CWS_RESTRICTED && /googlevideo\.com\//i.test(c.url)));
 }
 
 if (typeof DCBridge !== "undefined") {

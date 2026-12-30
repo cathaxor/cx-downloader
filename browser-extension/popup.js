@@ -13,6 +13,15 @@ try {
 } catch (e) { /* keep English */ }
 
 const $ = (id) => document.getElementById(id);
+// Set to `true` ONLY in the Chrome Web Store build (`scripts/build-cws.ps1`).
+const CWS_RESTRICTED = false;
+function isStoreRestrictedUrl(url) {
+  if (!CWS_RESTRICTED || !url) return false;
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return /(?:^|\.)(?:youtube\.com|youtu\.be|googlevideo\.com|youtube-nocookie\.com)$/.test(h);
+  } catch (e) { return false; }
+}
 
 // Promise-style calls (`await api.*` below) work in both engines: Firefox
 // exposes the promise-returning `browser` namespace, Chrome only `chrome`
@@ -205,6 +214,10 @@ $("send").onclick = () => {
   if (!url) return;
   if (!/^https?:\/\//i.test(url) || url.length > 4000) {
     status("Only http(s) links up to 4000 chars can be sent.", "bad");
+    return;
+  }
+  if (isStoreRestrictedUrl(url)) {
+    status("YouTube links are disabled in the Chrome Web Store edition per store policy.", "bad");
     return;
   }
   if (hostOk) send({ type: "download", url });
@@ -486,7 +499,9 @@ function facebookItem(e, pageUrl) {
 // Everything the page offers, as cards: [{kind: "videos"|"streams"|"other", ...}].
 function collectItems(peek, pageUrl) {
   const items = [];
-  for (const v of (peek.videos || [])) items.push(youtubeItem(v, pageUrl));
+  if (!CWS_RESTRICTED) {
+    for (const v of (peek.videos || [])) items.push(youtubeItem(v, pageUrl));
+  }
   for (const e of (peek.fb || [])) {
     const it = facebookItem(e, pageUrl);
     if (it.options.length) items.push(it);

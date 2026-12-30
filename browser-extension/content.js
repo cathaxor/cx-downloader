@@ -11,6 +11,8 @@
     try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.1"; }
     catch (e) { return "1.2.1"; }
   })();
+  // Set to `true` ONLY in the Chrome Web Store build (`scripts/build-cws.ps1`).
+  const CWS_RESTRICTED = false;
   // Promise-style calls (the `await api.*` one below) go through this handle
   // so one file serves both engines: Firefox exposes the promise-returning
   // `browser` namespace, Chrome only has `chrome` (promise-capable under MV3).
@@ -94,6 +96,7 @@
   // YouTube's visitor id from the page's config script: yt-dlp can use it to
   // get past a bot check when there are no cookies (the app retries with it).
   function ytVisitorData() {
+    if (CWS_RESTRICTED) return null;
     try {
       if (!/(^|\.)youtube\.com$/i.test(location.hostname)) return null;
       for (const s of document.scripts) {
@@ -106,6 +109,7 @@
   }
 
   function ytVideoId() {
+    if (CWS_RESTRICTED) return null;
     try {
       const u = new URL(location.href);
       if (u.hostname.endsWith("youtube.com")) {
