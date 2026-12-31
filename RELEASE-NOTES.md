@@ -1,4 +1,27 @@
-# CX Downloader 1.4.2 — Proxy / SOCKS5 & VPN Routing Fix, Instagram Multiple Reels Downloader & UI Bug Fixes
+# CX Downloader 1.4.3 — Cancel Download Everywhere, Universal VPN / SOCKS5 / Local Tunnel Hub & IDM Controls
+
+## What's new in 1.4.3
+
+**Cancel Download Everywhere (with Clean Partial File Cleanup)**
+- **Progress Window (`src/progress.rs`)**: Added a dedicated red **Cancel** button right alongside **Pause / Resume / Retry** and **Close** on Downloading, Queued, Paused, and Failed states — immediately aborts the transfer, deletes incomplete `.part`/`.dcpart`/`.ytdl`/journal files, removes the unfinished item, and closes the progress window.
+- **Main Window (`src/app.rs`)**: Added a **Cancel** button in the main Toolbar, **Cancel download** in the right-click context menu, instant inline hover **Pause/Resume + Cancel (×)** mini buttons right on active/queued/paused rows, **Cancel** inside the Details dialog, **Cancel Analysis** while `yt-dlp` probes videos/playlists, and **Tasks → Cancel selected / Cancel all active**.
+- **Windows File-Lock Fix**: `cancel_and_delete()` and `remove_file()` now abort the active task / `yt-dlp` handle *before* removing partial files, with automatic background retry so Windows never leaves orphaned locked `.part` files.
+
+**Universal VPN, SOCKS5 & Any-Tunnel Connectivity (`src/sysproxy.rs`, `src/engine.rs`, `src/ftp.rs`, `src/torrent.rs`, `src/settings.rs`)**
+- **IDM-Style Proxy / SOCKS5 & VPN Hub** (**Settings → Download Engine → Network, Proxy / SOCKS5 & VPN**):
+  - **Connection Modes**: `Auto` (System Proxy + VPN TUN + Verified Local SOCKS5 Tunnels), `System` (Windows IE/WinHTTP/PAC/env), `Manual` (separate **Protocol** `SOCKS5h / HTTP / HTTPS / SOCKS4a`, **Host**, **Port**, **Username**, **Password**, and **Bypass / Exceptions** list), and `Direct`.
+  - **Local SOCKS5 / HTTP Tunnel Auto-Detection & Scanner**: Automatically detects active verified local SOCKS5 tunnels (v2rayN `10808`, Clash/Mihomo `7890`/`7897`/`7891`, Shadowsocks/SSH `-D` `1080`, NekoBox/NekoRay `2080`, Hiddify `12334`, Tor `9050`/`9150`) via real RFC 1928 handshakes — even when Windows System Proxy is turned off — plus a 1-click **Scan Local Tunnels** button and **Get from System** button.
+  - **Live VPN / TUN Adapter Detection & Interface Binding**: Detects WireGuard, Wintun, OpenVPN, TAP-Windows, Cloudflare WARP, ProtonVPN, NordLynx, Tailscale, ZeroTier, Sing-box/Clash TUN, AnyConnect, FortiGate, and GlobalProtect via Windows `GetAdaptersAddresses`; displays live **`● VPN: <Name>`** or **`● Proxy: ...`** in the bottom status bar and lets you optionally bind direct traffic to any specific VPN adapter IP.
+  - **Live Connection Tester**: Click **Test Connection** to verify your active VPN/SOCKS5/Proxy route, live exit IP, and latency in milliseconds.
+- **100% Unified Tunnel Routing**: Wired every single HTTP client (`engine`, `video`, `helpers`, `selfupdate`, `native_host`, `rss`, `debrid`, `installer`), `yt-dlp` (`--proxy` + `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` env for internal `ffmpeg`), **FTP/FTPS** control & data connections, and **BitTorrent** trackers + peer TCP sockets through the unified SOCKS5 / HTTP CONNECT / VPN layer.
+
+**IDM-Style Quality-of-Life Controls (`src/app.rs`, `lang/bn.json`)**
+- **Clickable Bottom Status Bar Pills**: Click **`● VPN / Proxy`** to jump straight into **Settings → Network**, and click **`⚡ Unlimited / Limit`** to cycle live IDM speed limits (`Unlimited → 500 KB/s → 2 MB/s → 5 MB/s → 10 MB/s`, right-click for Unlimited).
+- **Menus & Shortcuts**: Exposed **Drop Basket (Floating)** and **Mini Speed Bar** in **Tools**, added **Resume all / Pause all / Cancel all active / Toggle Speed Limiter** in **Tasks**, and added **`Ctrl+V`** (instant paste URL into Add Download) & **`Ctrl+N`** keyboard shortcuts.
+
+---
+
+## Included from 1.4.2 — Proxy / SOCKS5 & VPN Routing Fix, Instagram Multiple Reels Downloader & UI Bug Fixes
 
 ## What's new in 1.4.2
 

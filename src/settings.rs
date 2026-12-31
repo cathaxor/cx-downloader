@@ -54,7 +54,17 @@ struct Settings {
     max_concurrent: usize,
     speed_limit_kbps: u64,
     user_agent: String,
+    proxy_mode: String,
     proxy_url: String,
+    proxy_bypass: String,
+    auto_detect_local_tunnel: bool,
+    bind_interface_ip: String,
+    // IDM-style decomposed manual proxy fields (synced with proxy_url)
+    proxy_proto: String,
+    proxy_host: String,
+    proxy_port: String,
+    proxy_user: String,
+    proxy_pass: String,
     timeout_secs: u64,
     max_retries: u32,
     defender_auto_scan: bool,
@@ -143,7 +153,16 @@ impl Default for Settings {
             max_concurrent: 8,
             speed_limit_kbps: 0,
             user_agent: String::new(),
+            proxy_mode: "auto".to_string(),
             proxy_url: String::new(),
+            proxy_bypass: "localhost;127.*;10.*;192.168.*;<local>".to_string(),
+            auto_detect_local_tunnel: true,
+            bind_interface_ip: String::new(),
+            proxy_proto: "socks5h".to_string(),
+            proxy_host: String::new(),
+            proxy_port: String::new(),
+            proxy_user: String::new(),
+            proxy_pass: String::new(),
             timeout_secs: 60,
             max_retries: 10,
             defender_auto_scan: false,
@@ -212,7 +231,25 @@ fn load() -> Settings {
     str_in("render_mode", &mut s.render_mode);
     str_in("save_dir", &mut s.save_dir);
     str_in("user_agent", &mut s.user_agent);
+    str_in("proxy_mode", &mut s.proxy_mode);
     str_in("proxy_url", &mut s.proxy_url);
+    if let Some(b) = g("proxy_bypass").and_then(|x| x.as_str()) {
+        s.proxy_bypass = b.to_string();
+    }
+    if let Some(a) = g("auto_detect_local_tunnel").and_then(|x| x.as_bool()) {
+        s.auto_detect_local_tunnel = a;
+    }
+    if let Some(ip) = g("bind_interface_ip").and_then(|x| x.as_str()) {
+        s.bind_interface_ip = ip.trim().to_string();
+    }
+    if !s.proxy_url.trim().is_empty() {
+        let (proto, host, port, user, pass) = crate::sysproxy::parse_proxy_parts(&s.proxy_url);
+        s.proxy_proto = proto;
+        s.proxy_host = host;
+        s.proxy_port = port;
+        s.proxy_user = user;
+        s.proxy_pass = pass;
+    }
     str_in("antivirus_cmd", &mut s.antivirus_cmd);
     if let Some(b) = g("defender_auto_scan").and_then(|x| x.as_bool()) {
         s.defender_auto_scan = cfg!(windows) && b;
@@ -427,7 +464,11 @@ fn save(s: &mut Settings) -> bool {
     set(obj, "max_concurrent", (s.max_concurrent as u64).into());
     set(obj, "speed_limit_kbps", s.speed_limit_kbps.into());
     set(obj, "user_agent", s.user_agent.clone().into());
-    set(obj, "proxy_url", s.proxy_url.clone().into());
+    set(obj, "proxy_mode", s.proxy_mode.clone().into());
+    set(obj, "proxy_url", s.proxy_url.trim().to_string().into());
+    set(obj, "proxy_bypass", s.proxy_bypass.trim().to_string().into());
+    set(obj, "auto_detect_local_tunnel", s.auto_detect_local_tunnel.into());
+    set(obj, "bind_interface_ip", s.bind_interface_ip.trim().to_string().into());
     set(obj, "timeout_secs", s.timeout_secs.into());
     set(obj, "max_retries", s.max_retries.into());
     set(obj, "defender_auto_scan", s.defender_auto_scan.into());
@@ -577,6 +618,17 @@ struct SettingsApp {
     rss_new_url: String,
     rss_new_inc: String,
     rss_new_exc: String,
+    // Network / Proxy / VPN tester & local tunnel scanner
+    proxy_test_busy: bool,
+    proxy_test_msg: String,
+    proxy_test_ok: Option<bool>,
+    proxy_test_rx: Option<std::sync::mpsc::Receiver<Result<crate::sysproxy::ProxyTestResult, String>>>,
+    tunnel_scan_busy: bool,
+    tunnel_scan_done: bool,
+    detected_tunnels: Vec<crate::sysproxy::LocalTunnel>,
+    tunnel_scan_rx: Option<std::sync::mpsc::Receiver<Vec<crate::sysproxy::LocalTunnel>>>,
+    cached_adapters: Vec<crate::sysproxy::NetworkAdapter>,
+    adapters_at: std::time::Instant,
 }
 
 /// Probe the helper, and optionally re-download it first, off the UI thread.
@@ -712,7 +764,7 @@ pub fn run() -> eframe::Result<()> {
         open_capture: true,
         open_youtube: true,
         open_perf: false,
-        open_network: false,
+        open_network: pane == 1,
         open_complete: false,
         open_windows: false,
         open_theme: true,
@@ -738,6 +790,16 @@ pub fn run() -> eframe::Result<()> {
         rss_new_url: String::new(),
         rss_new_inc: String::new(),
         rss_new_exc: String::new(),
+        proxy_test_busy: false,
+        proxy_test_msg: String::new(),
+        proxy_test_ok: None,
+        proxy_test_rx: None,
+        tunnel_scan_busy: false,
+        tunnel_scan_done: false,
+        detected_tunnels: Vec::new(),
+        tunnel_scan_rx: None,
+        cached_adapters: crate::sysproxy::detect_network_adapters(),
+        adapters_at: std::time::Instant::now(),
     };
     // Separate OS window (own process via `--settings`): never embedded in
     // the main GUI. 640 wide is the concept's window width.
@@ -872,6 +934,36 @@ impl eframe::App for SettingsApp {
                     Err(err) => format!("Verification failed: {err}"),
                 };
             }
+        }
+        if let Some(rx) = &self.proxy_test_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.proxy_test_rx = None;
+                self.proxy_test_busy = false;
+                match res {
+                    Ok(r) => {
+                        self.proxy_test_ok = Some(true);
+                        self.proxy_test_msg = format!(
+                            "✓ Connected via {} · Exit IP: {} ({} ms)",
+                            r.route_label, r.exit_ip, r.latency_ms
+                        );
+                    }
+                    Err(e) => {
+                        self.proxy_test_ok = Some(false);
+                        self.proxy_test_msg = format!("✗ {e}");
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.tunnel_scan_rx {
+            if let Ok(found) = rx.try_recv() {
+                self.tunnel_scan_rx = None;
+                self.tunnel_scan_busy = false;
+                self.tunnel_scan_done = true;
+                self.detected_tunnels = found;
+            }
+        }
+        if self.proxy_test_busy || self.tunnel_scan_busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
 
         let t = tok();
@@ -2903,8 +2995,337 @@ impl SettingsApp {
             }
         });
 
-        // ---- Network ----
-        card(ui, "Network", None, &mut self.open_network, |ui| {
+        // ---- Network, Proxy / SOCKS5 & VPN Hub (IDM-style) ----
+        let net_badge = if let Some((lbl, _)) = crate::sysproxy::active_route_badge(&s.proxy_url) {
+            Some(lbl)
+        } else {
+            None
+        };
+        card(ui, "Network, Proxy / SOCKS5 & VPN", net_badge.as_deref(), &mut self.open_network, |ui| {
+            let t = tok();
+            // Live route banner
+            let (p_txt, p_col) = match crate::sysproxy::ProxyMode::from_str(&s.proxy_mode) {
+                crate::sysproxy::ProxyMode::Direct => {
+                    if let Some(vpn) = crate::sysproxy::active_vpn_adapter() {
+                        (format!("● Direct via VPN Tunnel: {} ({})", vpn.friendly_name, vpn.ipv4), Color32::from_rgb(34, 197, 94))
+                    } else {
+                        ("○ Direct connection (system proxy bypassed)".to_string(), t.muted)
+                    }
+                }
+                crate::sysproxy::ProxyMode::Manual => {
+                    if let Some(norm) = crate::sysproxy::normalize_proxy_url(&s.proxy_url) {
+                        (format!("● Manual Proxy / Tunnel: {norm}"), Color32::from_rgb(34, 197, 94))
+                    } else {
+                        ("⚠ Manual mode selected — enter Host & Port or Scan Local Tunnels below".to_string(), Color32::from_rgb(245, 158, 11))
+                    }
+                }
+                _ => {
+                    if let Some((lbl, tip)) = crate::sysproxy::active_route_badge(&s.proxy_url) {
+                        (format!("● Active: {lbl} — {tip}"), Color32::from_rgb(34, 197, 94))
+                    } else {
+                        ("○ Auto: Direct now (connects live to any VPN, SOCKS5, Clash, v2rayN, Tor, or System Proxy)".to_string(), t.muted)
+                    }
+                }
+            };
+            wrapped(ui, &p_txt, reg(10.0), p_col);
+            ui.add_space(6.0);
+
+            // Proxy Mode selector
+            let mut mode_lbl = match crate::sysproxy::ProxyMode::from_str(&s.proxy_mode) {
+                crate::sysproxy::ProxyMode::Auto => "Auto",
+                crate::sysproxy::ProxyMode::System => "System",
+                crate::sysproxy::ProxyMode::Manual => "Manual",
+                crate::sysproxy::ProxyMode::Direct => "Direct",
+            }
+            .to_string();
+            let mut c = field_row(
+                ui,
+                "proxy_mode",
+                "Connection Mode",
+                None,
+                Some("Auto connects automatically to Windows System Proxy, VPN TUN adapters, and local SOCKS5 tunnels (v2rayN, Clash, Shadowsocks, NekoBox, Hiddify, Tor, SSH)."),
+            );
+            if segmented(&mut c, "proxy_mode_seg", &["Auto", "System", "Manual", "Direct"], &mut mode_lbl) {
+                s.proxy_mode = match mode_lbl.as_str() {
+                    "System" => "system",
+                    "Manual" => "manual",
+                    "Direct" => "direct",
+                    _ => "auto",
+                }
+                .to_string();
+            }
+
+            if s.proxy_mode == "auto" {
+                switch_row(
+                    ui,
+                    "auto_local_tunnel",
+                    &mut s.auto_detect_local_tunnel,
+                    "Auto-connect to local SOCKS5 tunnels",
+                    "Automatically routes through verified localhost SOCKS5 proxies (v2rayN 10808, Clash 7890/7897, Shadowsocks/SSH 1080, NekoBox 2080, Hiddify 12334, Tor 9050/9150) even if System Proxy is off.",
+                );
+                ui.add_space(4.0);
+            }
+
+            if s.proxy_mode == "manual" || !s.proxy_url.trim().is_empty() {
+                // IDM-style Protocol selector
+                let mut proto_lbl = match s.proxy_proto.as_str() {
+                    "http" => "HTTP",
+                    "https" => "HTTPS",
+                    "socks4a" | "socks4" => "SOCKS4",
+                    _ => "SOCKS5",
+                }
+                .to_string();
+                let mut c = field_row(
+                    ui,
+                    "proxy_proto",
+                    "Protocol",
+                    None,
+                    Some("SOCKS5 uses remote DNS (socks5h://) so ISP-blocked domains resolve safely inside your tunnel."),
+                );
+                let mut sync_composed = false;
+                if segmented(&mut c, "proxy_proto_seg", &["SOCKS5", "HTTP", "HTTPS", "SOCKS4"], &mut proto_lbl) {
+                    s.proxy_proto = match proto_lbl.as_str() {
+                        "HTTP" => "http",
+                        "HTTPS" => "https",
+                        "SOCKS4" => "socks4a",
+                        _ => "socks5h",
+                    }
+                    .to_string();
+                    sync_composed = true;
+                }
+
+                // Host + Port row
+                let mut c = field_row(ui, "proxy_host", "Server & Port", None, None);
+                let avail = c.available_width();
+                let port_w = 78.0;
+                let host_w = (avail - port_w - 8.0).max(100.0);
+                let r_h = input_box(&mut c, "engine_proxy_host", &mut s.proxy_host, host_w, true, false, "127.0.0.1 or proxy.example.com");
+                c.add_space(6.0);
+                let r_p = input_box(&mut c, "engine_proxy_port", &mut s.proxy_port, port_w, true, true, "10808");
+                if r_h.changed() || r_p.changed() {
+                    sync_composed = true;
+                }
+
+                // Optional Auth row
+                let mut c = field_row(ui, "proxy_auth", "Credentials", Some("optional"), None);
+                let avail = c.available_width();
+                let half = ((avail - 8.0) * 0.5).max(80.0);
+                let r_u = input_box(&mut c, "engine_proxy_user", &mut s.proxy_user, half, false, false, "Username");
+                c.add_space(6.0);
+                let r_pw = input_box(&mut c, "engine_proxy_pass", &mut s.proxy_pass, half, false, false, "Password");
+                if r_u.changed() || r_pw.changed() {
+                    sync_composed = true;
+                }
+
+                if sync_composed {
+                    if let Some(composed) = crate::sysproxy::compose_proxy_url(
+                        &s.proxy_proto,
+                        &s.proxy_host,
+                        &s.proxy_port,
+                        &s.proxy_user,
+                        &s.proxy_pass,
+                    ) {
+                        s.proxy_url = composed;
+                    } else if s.proxy_host.trim().is_empty() {
+                        s.proxy_url.clear();
+                    }
+                }
+
+                // Direct URL box (bi-directionally synced)
+                let mut c = field_row(
+                    ui,
+                    "proxy",
+                    "Proxy URL",
+                    None,
+                    Some("Direct URI (auto-synced with fields above). Clear to fall back to Auto."),
+                );
+                let w = c.available_width();
+                let r_url = input_box(
+                    &mut c,
+                    "engine_proxy",
+                    &mut s.proxy_url,
+                    w,
+                    true,
+                    false,
+                    "socks5h://127.0.0.1:10808 or http://127.0.0.1:7890",
+                );
+                if r_url.changed() {
+                    if s.proxy_url.trim().is_empty() {
+                        s.proxy_host.clear();
+                        s.proxy_port.clear();
+                        s.proxy_user.clear();
+                        s.proxy_pass.clear();
+                    } else {
+                        let (proto, host, port, user, pass) = crate::sysproxy::parse_proxy_parts(&s.proxy_url);
+                        s.proxy_proto = proto;
+                        s.proxy_host = host;
+                        s.proxy_port = port;
+                        s.proxy_user = user;
+                        s.proxy_pass = pass;
+                    }
+                }
+            }
+
+            if s.proxy_mode != "direct" {
+                let mut c = field_row(
+                    ui,
+                    "proxy_bypass",
+                    "Bypass addresses",
+                    None,
+                    Some("Semicolon-separated hosts that skip the proxy (IDM exceptions list)."),
+                );
+                let w = c.available_width();
+                input_box(
+                    &mut c,
+                    "engine_proxy_bypass",
+                    &mut s.proxy_bypass,
+                    w,
+                    true,
+                    false,
+                    "localhost;127.*;10.*;192.168.*;<local>",
+                );
+            }
+
+            // Action toolbar: Scan Local Tunnels | Get from System | Test Connection
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                let scan_lbl = if self.tunnel_scan_busy { "Scanning…" } else { "Scan Local Tunnels" };
+                if btn_icon(ui, "\u{e8b6}", scan_lbl, false).clicked() && !self.tunnel_scan_busy {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.tunnel_scan_rx = Some(rx);
+                    self.tunnel_scan_busy = true;
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::sysproxy::detect_local_tunnels());
+                    });
+                }
+                if btn_icon(ui, "\u{e2c4}", "Get from System", false).clicked() {
+                    if let Some(sys) = crate::sysproxy::proxy_for("https://example.com/") {
+                        s.proxy_mode = "manual".to_string();
+                        s.proxy_url = sys.clone();
+                        let (proto, host, port, user, pass) = crate::sysproxy::parse_proxy_parts(&sys);
+                        s.proxy_proto = proto;
+                        s.proxy_host = host;
+                        s.proxy_port = port;
+                        s.proxy_user = user;
+                        s.proxy_pass = pass;
+                        self.proxy_test_ok = Some(true);
+                        self.proxy_test_msg = format!("Imported system proxy: {sys}");
+                    } else {
+                        self.proxy_test_ok = Some(false);
+                        self.proxy_test_msg = "No Windows System Proxy is currently enabled (VPN TUN adapters work automatically in Auto/Direct mode).".to_string();
+                    }
+                }
+                let test_lbl = if self.proxy_test_busy { "Testing…" } else { "Test Connection" };
+                if btn_icon(ui, "\u{e86c}", test_lbl, true).clicked() && !self.proxy_test_busy {
+                    let mode = crate::sysproxy::ProxyMode::from_str(&s.proxy_mode);
+                    let proxy = s.proxy_url.clone();
+                    let bind = s.bind_interface_ip.clone();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.proxy_test_rx = Some(rx);
+                    self.proxy_test_busy = true;
+                    self.proxy_test_msg = "Testing route & measuring exit IP…".to_string();
+                    self.proxy_test_ok = None;
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::sysproxy::test_proxy_connection(mode, &proxy, &bind));
+                    });
+                }
+            });
+
+            if !self.proxy_test_msg.is_empty() {
+                ui.add_space(4.0);
+                let col = match self.proxy_test_ok {
+                    Some(true) => Color32::from_rgb(34, 197, 94),
+                    Some(false) => Color32::from_rgb(248, 113, 113),
+                    None => t.muted,
+                };
+                wrapped(ui, &self.proxy_test_msg, reg(9.8), col);
+            }
+
+            if self.tunnel_scan_done {
+                ui.add_space(6.0);
+                if self.detected_tunnels.is_empty() {
+                    wrapped(
+                        ui,
+                        "No local SOCKS5/HTTP proxy ports detected on 127.0.0.1. If you use a TUN VPN (WireGuard, OpenVPN, WARP, ProtonVPN, NordVPN), CX Downloader already routes through it automatically.",
+                        reg(9.5),
+                        t.muted,
+                    );
+                } else {
+                    wrapped(ui, "Detected local tunnels — click Use to bind:", reg(9.5), t.text2);
+                    ui.add_space(3.0);
+                    let tunnels = self.detected_tunnels.clone();
+                    for tun in tunnels {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(
+                                egui::RichText::new(format!("● {} [{}] — {}", tun.name, tun.protocol, tun.addr))
+                                    .font(reg(10.0))
+                                    .color(Color32::from_rgb(34, 197, 94)),
+                            );
+                            if btn_mini(ui, "Use").clicked() {
+                                s.proxy_mode = "manual".to_string();
+                                s.proxy_url = tun.url.clone();
+                                let (proto, host, port, user, pass) = crate::sysproxy::parse_proxy_parts(&tun.url);
+                                s.proxy_proto = proto;
+                                s.proxy_host = host;
+                                s.proxy_port = port;
+                                s.proxy_user = user;
+                                s.proxy_pass = pass;
+                                self.proxy_test_ok = Some(true);
+                                self.proxy_test_msg = format!("Selected {} ({}) — click Save to apply.", tun.name, tun.url);
+                            }
+                        });
+                    }
+                }
+            }
+
+            // Network Interface / VPN Adapter Binding
+            if self.adapters_at.elapsed().as_secs() >= 5 {
+                self.adapters_at = std::time::Instant::now();
+                self.cached_adapters = crate::sysproxy::detect_network_adapters();
+            }
+            ui.add_space(6.0);
+            let mut c = field_row(
+                ui,
+                "bind_nic",
+                "VPN / Network Adapter",
+                None,
+                Some("Optional: pin direct traffic to a specific VPN tunnel or network card IP."),
+            );
+            let cur_bind_lbl = if s.bind_interface_ip.is_empty() {
+                "Auto (OS Default)".to_string()
+            } else {
+                self.cached_adapters
+                    .iter()
+                    .find(|a| a.ipv4 == s.bind_interface_ip)
+                    .map(|a| format!("{} ({})", a.friendly_name, a.ipv4))
+                    .unwrap_or_else(|| s.bind_interface_ip.clone())
+            };
+            c.label(egui::RichText::new(cur_bind_lbl).font(reg(10.5)).color(t.text));
+            c.add_space(8.0);
+            if btn_mini(&mut c, "Refresh").clicked() {
+                self.cached_adapters = crate::sysproxy::detect_network_adapters();
+                self.adapters_at = std::time::Instant::now();
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+                let is_auto = s.bind_interface_ip.is_empty();
+                let auto_lbl = if is_auto { "✓ Auto (OS Default)" } else { "Auto (OS Default)" };
+                if btn_mini(ui, auto_lbl).clicked() {
+                    s.bind_interface_ip.clear();
+                }
+                for a in &self.cached_adapters {
+                    let selected = s.bind_interface_ip == a.ipv4;
+                    let prefix = if a.is_vpn { "VPN: " } else { "" };
+                    let tick = if selected { "✓ " } else { "" };
+                    let label = format!("{tick}{prefix}{} ({})", a.friendly_name, a.ipv4);
+                    if btn_mini(ui, &label).clicked() {
+                        s.bind_interface_ip = a.ipv4.clone();
+                    }
+                }
+            });
+
+            ui.add_space(8.0);
             let mut c = field_row(ui, "ua", "User-Agent", None, None);
             let w = c.available_width();
             input_box(
@@ -2916,31 +3337,6 @@ impl SettingsApp {
                 false,
                 "default (CX Downloader)",
             );
-            let mut c = field_row(
-                ui,
-                "proxy",
-                "Proxy / VPN",
-                None,
-                Some("Supports http://, https://, socks5://, socks5h://, socks4://. Leave empty to auto-use Windows System Proxy & VPN clients."),
-            );
-            let w = c.available_width();
-            input_box(
-                &mut c,
-                "engine_proxy",
-                &mut s.proxy_url,
-                w,
-                true,
-                false,
-                "http://127.0.0.1:7890 or socks5://127.0.0.1:1080 (empty = auto)",
-            );
-            let (p_txt, p_col) = if let Some(norm) = crate::sysproxy::normalize_proxy_url(&s.proxy_url) {
-                (format!("● Using custom proxy: {norm}"), Color32::from_rgb(34, 197, 94))
-            } else if let Some(sys) = crate::sysproxy::active_system_proxy_label() {
-                (format!("● Auto-detected Windows System Proxy / VPN: {sys}"), Color32::from_rgb(34, 197, 94))
-            } else {
-                ("○ Direct / VPN TUN mode (system proxy auto-detected live when connected)".to_string(), tok().muted)
-            };
-            ui.label(egui::RichText::new(p_txt).font(reg(9.5)).color(p_col));
             let mut c = field_row(ui, "timeout", "Timeout", Some("sec"), None);
             let mut timeout = s.timeout_secs as f64;
             if slider_row(&mut c, "timeout", &mut timeout, 5.0, 3600.0) {
@@ -4533,6 +4929,7 @@ impl SettingsApp {
                     && !self.debrid_busy
                 {
                     let cfg = self.s.debrid.clone();
+                    let s_proxy = self.s.proxy_url.clone();
                     let (tx, rx) = std::sync::mpsc::channel();
                     self.debrid_rx = Some(rx);
                     self.debrid_busy = true;
@@ -4544,9 +4941,7 @@ impl SettingsApp {
                             .map_err(|e| e.to_string())
                             .and_then(|rt| {
                                 rt.block_on(async move {
-                                    let client = reqwest::Client::builder()
-                                        .timeout(std::time::Duration::from_secs(15))
-                                        .build()
+                                    let client = crate::sysproxy::build_http_client(15, &s_proxy)
                                         .map_err(|e| e.to_string())?;
                                     crate::debrid::verify_account(&cfg, &client)
                                         .await

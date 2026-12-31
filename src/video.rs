@@ -383,7 +383,10 @@ where
         cmd.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
     if let Some(p) = opts.effective_proxy(url) {
-        cmd.arg("--proxy").arg(p);
+        cmd.arg("--proxy").arg(&p);
+        cmd.env("HTTP_PROXY", &p)
+            .env("HTTPS_PROXY", &p)
+            .env("ALL_PROXY", &p);
     }
 
     cmd.arg("--").arg(url).stdin(std::process::Stdio::null());
@@ -630,18 +633,8 @@ pub async fn fetch_thumbnail_rgba(url: &str) -> Result<(Vec<u8>, u32, u32)> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(anyhow!("Invalid thumbnail URL"));
     }
-    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
     let proxy = crate::model::ui_pref_str("proxy_url", "");
-    if let Some(norm) = crate::sysproxy::normalize_proxy_url(&proxy) {
-        if let Ok(p) = reqwest::Proxy::all(&norm) {
-            b = b.proxy(p);
-        }
-    } else {
-        b = b.proxy(reqwest::Proxy::custom(|u| {
-            crate::sysproxy::proxy_for(u.as_str()).and_then(|p| reqwest::Url::parse(&p).ok())
-        }));
-    }
-    let client = b.build()?;
+    let client = crate::sysproxy::build_http_client(10, &proxy)?;
     let mut resp = client.get(url).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow!("HTTP error {}", resp.status()));

@@ -803,9 +803,7 @@ async fn announce_http(
         "{tracker_url}{delim}info_hash={url_hash}&peer_id={url_peer_id}&port={port}&uploaded={uploaded}&downloaded={downloaded}&left={left}&compact=1&event=started"
     );
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()?;
+    let client = crate::sysproxy::build_http_client(8, "")?;
     let resp = client.get(&full_url).send().await?;
     let body = resp.bytes().await?;
 
@@ -951,9 +949,9 @@ pub async fn peer_handshake_ext(
     info_hash: &[u8; 20],
     peer_id: &[u8; 20],
 ) -> Result<(TcpStream, bool)> {
-    let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
+    let mut stream = crate::sysproxy::connect_tcp_through_proxy(&addr.ip().to_string(), addr.port(), 5, "")
         .await
-        .map_err(|_| anyhow!("connect timeout to peer {addr}"))??;
+        .map_err(|e| anyhow!("connect timeout/error to peer {addr}: {e}"))?;
 
     let mut handshake = [0u8; 68];
     handshake[0] = 19;
@@ -1658,9 +1656,7 @@ pub async fn start_torrent(
     } else if crate::model::is_local_torrent_file(&url_or_path) {
         parse_torrent_file(Path::new(&url_or_path))?
     } else if url_or_path.starts_with("http://") || url_or_path.starts_with("https://") {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()?;
+        let client = crate::sysproxy::build_http_client(20, "")?;
         let resp = client.get(&url_or_path).send().await?;
         if !resp.status().is_success() {
             return Err(anyhow!("Failed to download .torrent file: HTTP {}", resp.status()));

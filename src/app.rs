@@ -937,6 +937,7 @@ enum ButtonId {
     SOpera,
     SClose,
     DResume,
+    DCancel,
     DClose,
     DOpen,
     DCopyAddr,
@@ -973,6 +974,7 @@ enum ButtonId {
     AddOpenVideoDl,
     VideoPaste,
     VideoAnalyze,
+    VideoCancelAnalyze,
     VideoFolder,
     VideoDownload,
     VideoQueue,
@@ -2009,7 +2011,7 @@ fn tool_button(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, TOOL_H), egui::Sense::hover());
     let hov = enabled && man.hover(&rect);
     let p = ui.painter();
-    let is_del = icon == MI_DELETE_OUTLINE;
+    let is_del = icon == MI_DELETE_OUTLINE || icon == MI_CANCEL;
     let is_vid = icon == MI_ONDEMAND_VIDEO;
     if hov {
         let fill = if is_del { wash(pl().error, 26) } else { pl().surface_lt };
@@ -2230,6 +2232,8 @@ enum ToolId {
     ResumeSel,
     /// Toolbar "Stop": pause the checked rows (all active when none).
     StopSel,
+    /// Toolbar "Cancel": abort active/unfinished downloads and clean partial files.
+    CancelSel,
     /// Toolbar "Delete": remove the checked rows (dimmed while none is checked).
     Delete,
 }
@@ -2246,6 +2250,7 @@ enum HitKind {
     /// Sidebar section header fold/unfold: 0 = Categories, 1 = Status.
     SideToggle(u8),
     RowCheck(u64),
+    RowInlineAct(RowAct, u64),
     Row(u64),
     HdrCol(SortCol),
     HdrCheck,
@@ -2312,6 +2317,7 @@ enum RowAct {
     Resume,
     Redownload,
     Pause,
+    CancelDownload,
     Remove,
     RemoveFile,
     OpenFolder,
@@ -2514,8 +2520,8 @@ pub struct CraftApp {
     video_batch_text: String,
     video_playlist_selected: Vec<bool>,
     video_playlist_number: bool,
-    // ---- Cached live system proxy indicator (status bar) ----
-    cached_sys_proxy: Option<String>,
+    // ---- Cached live VPN / Proxy / Tunnel indicator (status bar) ----
+    cached_sys_proxy: Option<(String, String)>,
     cached_sys_proxy_at: Instant,
     // ---- Duplicate download dialog ----
     show_dup: bool,
@@ -2779,7 +2785,7 @@ impl CraftApp {
             video_batch_text: String::new(),
             video_playlist_selected: Vec::new(),
             video_playlist_number: true,
-            cached_sys_proxy: crate::sysproxy::active_system_proxy_label(),
+            cached_sys_proxy: crate::sysproxy::active_route_badge(""),
             cached_sys_proxy_at: Instant::now(),
             show_dup: false,
             dup_existing_id: None,
@@ -3007,6 +3013,7 @@ impl CraftApp {
                 "pause" => self.pause(id),
                 "resume" => self.resume(id),
                 "cancel" => self.cancel_task(id),
+                "cancel_delete" => self.cancel_and_delete(id),
                 "pause_all" => self.stop_all(),
                 "self_update" => self.start_self_update(),
                 "resume_all" => self.start_queue(),
@@ -3092,11 +3099,32 @@ impl CraftApp {
     }
 
     fn open_settings_window() {
+        Self::open_settings_pane(0);
+    }
+
+    fn open_settings_pane(pane: usize) {
         let Ok(exe) = crate::platform::launch_path() else {
             return;
         };
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("--settings");
+        if pane > 0 {
+            cmd.arg("--pane").arg(pane.to_string());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x00000008);
+        }
+        let _ = cmd.spawn();
+    }
+
+    fn spawn_companion(flag: &str) {
+        let Ok(exe) = crate::platform::launch_path() else {
+            return;
+        };
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg(flag);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -3310,10 +3338,7 @@ impl CraftApp {
         let (tx, rx) = std::sync::mpsc::channel();
         self.rss_rx = Some(rx);
         self.rt.spawn(async move {
-            let Ok(client) = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-            else {
+            let Ok(client) = crate::sysproxy::build_http_client(15, "") else {
                 let _ = tx.send(Vec::new());
                 return;
             };
@@ -3698,6 +3723,40 @@ impl CraftApp {
             26 => self.export_backup(),
             27 => self.import_backup(),
             28 => self.clean_missing_files(),
+            29 => {
+                let mut ids = self.selected_ids();
+                if ids.is_empty() {
+                    ids = self.tasks.keys().copied().collect();
+                }
+                for id in ids {
+                    self.cancel_and_delete(id);
+                }
+            }
+            30 => {
+                let ids: Vec<u64> = self
+                    .downloads
+                    .iter()
+                    .filter(|d| matches!(d.status, Status::Downloading | Status::Queued))
+                    .map(|d| d.id)
+                    .collect();
+                for id in ids {
+                    self.cancel_and_delete(id);
+                }
+            }
+            31 => self.stop_all(),
+            32 => self.start_queue(),
+            33 => {
+                self.speed_limit_kbps = if self.speed_limit_kbps == 0 { 500 } else { 0 };
+                self.refresh_speed_limit();
+                self.save_ui_state();
+                self.push_log(if self.speed_limit_kbps == 0 {
+                    "Speed limiter turned OFF (Unlimited).".to_string()
+                } else {
+                    format!("Speed limiter set to {} KB/s.", self.speed_limit_kbps)
+                });
+            }
+            34 => Self::spawn_companion("--basket"),
+            35 => Self::spawn_companion("--mini"),
             14 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             19 | 20 | 21 | 22 => {
                 self.theme = match act {
@@ -3732,7 +3791,13 @@ impl CraftApp {
             1 => vec![
                 ("Start selected".into(), 4),
                 ("Pause selected".into(), 5),
+                ("Cancel selected".into(), 29),
                 ("Retry all failed".into(), 13),
+                (String::new(), 0),
+                ("Resume all".into(), 32),
+                ("Pause all".into(), 31),
+                ("Cancel all active".into(), 30),
+                ("Toggle Speed Limiter".into(), 33),
                 (String::new(), 0),
                 ("Start queue".into(), 23),
                 ("Stop queue".into(), 24),
@@ -3742,6 +3807,8 @@ impl CraftApp {
             ],
             2 => vec![
                 ("Video Downloader…".into(), 25),
+                ("Drop Basket (Floating)".into(), 34),
+                ("Mini Speed Bar".into(), 35),
                 ("Open Queues".into(), 8),
                 ("Settings".into(), 9),
             ],
@@ -3779,6 +3846,15 @@ impl CraftApp {
                     }
                 } else {
                     self.pause(id)
+                }
+            }
+            RowAct::CancelDownload => {
+                if bulk {
+                    for i in sel {
+                        self.cancel_and_delete(i);
+                    }
+                } else {
+                    self.cancel_and_delete(id)
                 }
             }
             RowAct::Details => {
@@ -4361,17 +4437,70 @@ impl CraftApp {
         }
     }
 
-    fn remove_file(&mut self, id: u64) {
-        if let Some(d) = self.downloads.iter().find(|d| d.id == id) {
-            let dest = d.dest_path();
-            if dest.exists() {
-                let _ = std::fs::remove_file(&dest);
-            }
-            for p in Self::part_files(&dest) {
-                let _ = std::fs::remove_file(p);
+    /// Delete files with a short background retry if Windows still holds an
+    /// open handle from a just-aborted transfer or yt-dlp subprocess.
+    fn cleanup_files_bg(paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut leftover = Vec::new();
+        for p in paths {
+            if p.exists() && std::fs::remove_file(&p).is_err() {
+                leftover.push(p);
             }
         }
+        if !leftover.is_empty() {
+            std::thread::spawn(move || {
+                for _ in 0..12 {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    leftover.retain(|p| p.exists() && std::fs::remove_file(p).is_err());
+                    if leftover.is_empty() {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Cancel an active, queued, paused, or failed download: abort its task
+    /// first, clean up any incomplete partial files, and remove it from the queue.
+    fn cancel_and_delete(&mut self, id: u64) {
+        let info = self.downloads.iter().find(|d| d.id == id).map(|d| {
+            (
+                d.filename.clone(),
+                d.dest_path(),
+                matches!(d.status, Status::Completed),
+            )
+        });
+        let Some((name, dest, completed)) = info else {
+            return;
+        };
+        if completed {
+            // Never accidentally delete a finished file via Cancel; just log.
+            self.push_log(format!("Skipped cancel on completed download: {name}"));
+            return;
+        }
+        self.cancel_task(id);
+        self.downloads.retain(|d| d.id != id);
+        self.save_queue();
+        let mut to_remove = Self::part_files(&dest);
+        to_remove.push(dest);
+        Self::cleanup_files_bg(to_remove);
+        self.push_log(format!("Cancelled download #{id}: {name}"));
+    }
+
+    fn remove_file(&mut self, id: u64) {
+        let to_remove = self.downloads.iter().find(|d| d.id == id).map(|d| {
+            let dest = d.dest_path();
+            let mut v = Self::part_files(&dest);
+            v.push(dest);
+            v
+        });
+        // Cancel active task BEFORE removing files so Windows releases file handles.
         self.remove(id);
+        if let Some(paths) = to_remove {
+            Self::cleanup_files_bg(paths);
+        }
     }
 
     /// Final save folder for a file (optionally into a category subfolder).
@@ -5043,6 +5172,10 @@ impl CraftApp {
                                 .size(12.0)
                                 .color(pl().txt),
                         );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let r_can = mbutton(ui, &self.man, "Cancel", 72.0, 26.0, false);
+                            self.hits.push((HitKind::Btn(ButtonId::VideoCancelAnalyze), r_can));
+                        });
                     });
                 }
 
@@ -5636,11 +5769,14 @@ impl CraftApp {
         let ua = format!("cx_downloader/{}", crate::model::APP_VERSION);
         self.rt.spawn(async move {
             let res: anyhow::Result<usize> = async {
-                let client = reqwest::Client::builder()
-                    .user_agent(ua)
-                    .connect_timeout(std::time::Duration::from_secs(15))
-                    .timeout(std::time::Duration::from_secs(300))
-                    .build()?;
+                let client = crate::sysproxy::apply_proxy(
+                    reqwest::Client::builder()
+                        .user_agent(ua)
+                        .connect_timeout(std::time::Duration::from_secs(15))
+                        .timeout(std::time::Duration::from_secs(300)),
+                    "",
+                )
+                .build()?;
                 let txp = tx.clone();
                 let mut last = -1i32;
                 let zip = crate::selfupdate::download(&client, &asset, move |f| {
@@ -6593,17 +6729,56 @@ impl CraftApp {
     /// checked rows (files stay), Space pauses or resumes them, Enter opens a
     /// finished file or the details of anything else.
     fn list_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.show_add || ctx.wants_keyboard_input() {
+        let any_modal = self.show_add
+            || self.show_queues
+            || self.show_grabber
+            || self.show_video_dialog
+            || self.show_dup
+            || self.show_trim
+            || self.zip_pick.is_some()
+            || self.show_about
+            || self.details_id.is_some();
+        if any_modal || ctx.wants_keyboard_input() {
             return;
         }
-        let (all, del, space, enter) = ctx.input(|i| {
+        let (all, del, space, enter, add_new, paste) = ctx.input(|i| {
             (
                 i.modifiers.command && i.key_pressed(egui::Key::A),
                 i.key_pressed(egui::Key::Delete),
                 i.key_pressed(egui::Key::Space),
                 i.key_pressed(egui::Key::Enter),
+                i.modifiers.command && i.key_pressed(egui::Key::N),
+                i.modifiers.command && i.key_pressed(egui::Key::V),
             )
         });
+        if add_new {
+            self.add_url.clear();
+            self.add_file.clear();
+            self.add_checksum.clear();
+            self.add_quality.clear();
+            self.add_conns = self.connections_default;
+            self.clear_add_credentials();
+            self.add_focus_req = true;
+            self.show_add = true;
+            return;
+        }
+        if paste {
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                if let Ok(txt) = cb.get_text() {
+                    let u = txt.trim().to_string();
+                    if is_download_url(&u) {
+                        self.add_url = u;
+                        self.add_file.clear();
+                        self.add_checksum.clear();
+                        self.add_quality.clear();
+                        self.add_conns = self.connections_default;
+                        self.clear_add_credentials();
+                        self.show_add = true;
+                        return;
+                    }
+                }
+            }
+        }
         if all {
             let ids = self.visible_ids();
             for d in self.downloads.iter_mut() {
@@ -7734,11 +7909,14 @@ async fn update_check_async() -> (String, Option<crate::selfupdate::Asset>, bool
     const REPO: &str = "cathaxor/cx-downloader";
     let current = env!("CARGO_PKG_VERSION");
     let ua = format!("cx_downloader/{current}");
-    let client = match reqwest::Client::builder()
-        .user_agent(ua.as_str())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
+    let client = match crate::sysproxy::apply_proxy(
+        reqwest::Client::builder()
+            .user_agent(ua.as_str())
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(20)),
+        "",
+    )
+    .build()
     {
         Ok(c) => c,
         Err(e) => return (format!("Update check failed: {e:#}"), None, false),
@@ -8640,22 +8818,89 @@ impl eframe::App for CraftApp {
                         }
                         if self.cached_sys_proxy_at.elapsed() >= std::time::Duration::from_secs(3) {
                             self.cached_sys_proxy_at = Instant::now();
-                            self.cached_sys_proxy = crate::sysproxy::active_system_proxy_label();
+                            self.cached_sys_proxy = crate::sysproxy::active_route_badge(&self.proxy_url);
                         }
-                        let active_proxy_badge = crate::sysproxy::normalize_proxy_url(&self.proxy_url)
-                            .or_else(|| self.cached_sys_proxy.clone());
-                        if let Some(p_lbl) = active_proxy_badge {
+                        if let Some((ref p_lbl, ref p_tip)) = self.cached_sys_proxy {
                             let short = if p_lbl.len() > 28 {
                                 format!("{}…", &p_lbl[..28])
                             } else {
                                 p_lbl.clone()
                             };
-                            ui.label(
-                                egui::RichText::new(format!("● Proxy: {short}"))
-                                    .size(11.0)
-                                    .color(pl().secondary),
-                            )
-                            .on_hover_text(format!("Active Proxy / VPN route: {p_lbl}"));
+                            let resp = ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!("● {short}"))
+                                            .size(11.0)
+                                            .color(pl().success),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(format!("{p_tip}\nClick to configure Proxy / SOCKS5 / VPN settings"));
+                            if resp.clicked() {
+                                Self::open_settings_pane(1);
+                            }
+                        } else {
+                            let resp = ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new("○ Direct")
+                                            .size(11.0)
+                                            .color(pl().dim),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Direct connection (auto-detects VPN / SOCKS5 / System Proxy live)\nClick to configure Network & Proxy settings");
+                            if resp.clicked() {
+                                Self::open_settings_pane(1);
+                            }
+                        }
+                        // IDM-style Quick Speed Limiter toggle pill
+                        {
+                            let (lim_txt, lim_col) = if self.speed_limit_kbps == 0 {
+                                ("⚡ Unlimited".to_string(), pl().dim)
+                            } else if self.speed_limit_kbps >= 1024 {
+                                (
+                                    format!("⚡ Limit: {:.1} MB/s", self.speed_limit_kbps as f64 / 1024.0),
+                                    egui::Color32::from_rgb(0xf5, 0x9e, 0x0b),
+                                )
+                            } else {
+                                (
+                                    format!("⚡ Limit: {} KB/s", self.speed_limit_kbps),
+                                    egui::Color32::from_rgb(0xf5, 0x9e, 0x0b),
+                                )
+                            };
+                            let lresp = ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(lim_txt).size(11.0).color(lim_col),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("IDM Speed Limiter: Left-click to cycle (Unlimited / 500 KB/s / 2 MB/s / 5 MB/s / 10 MB/s), Right-click for Unlimited");
+                            if lresp.clicked() {
+                                self.speed_limit_kbps = match self.speed_limit_kbps {
+                                    0 => 500,
+                                    1..=500 => 2048,
+                                    501..=2048 => 5120,
+                                    2049..=5120 => 10240,
+                                    _ => 0,
+                                };
+                                self.refresh_speed_limit();
+                                self.save_ui_state();
+                                self.push_log(if self.speed_limit_kbps == 0 {
+                                    "Speed limiter OFF (Unlimited).".to_string()
+                                } else {
+                                    format!("Speed limiter set to {} KB/s.", self.speed_limit_kbps)
+                                });
+                            } else if lresp.secondary_clicked() && self.speed_limit_kbps != 0 {
+                                self.speed_limit_kbps = 0;
+                                self.refresh_speed_limit();
+                                self.save_ui_state();
+                                self.push_log("Speed limiter OFF (Unlimited).".to_string());
+                            }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (q_txt, q_col) = if self.queue_running {
@@ -8859,11 +9104,15 @@ impl eframe::App for CraftApp {
                 // ---- toolbar strip: primary CTA + labeled actions + Settings ----
                 let n_checked = self.selected_ids().len();
                 let has_active = !self.tasks.is_empty();
+                let has_cancellable = has_active
+                    || self.downloads.iter().any(|d| d.selected && !matches!(d.status, Status::Completed))
+                    || self.downloads.iter().any(|d| matches!(d.status, Status::Queued));
                 let has_resumable = n_checked > 0
                     || self.downloads.iter().any(|d| matches!(d.status, Status::Paused | Status::Failed(_)));
                 let mut tools: Vec<(ToolId, &str, &str, bool, &str)> = Vec::new();
                 tools.push((ToolId::ResumeSel, MI_PLAY_CIRCLE, crate::i18n::t("Resume"), has_resumable, crate::i18n::t("Resume the selected downloads (all paused when none is checked)")));
                 tools.push((ToolId::StopSel, MI_PAUSE_CIRCLE, crate::i18n::t("Pause"), has_active, crate::i18n::t("Pause the selected downloads (all active when none is checked)")));
+                tools.push((ToolId::CancelSel, MI_CANCEL, crate::i18n::t("Cancel"), has_cancellable, crate::i18n::t("Cancel active/selected download and remove incomplete partial files")));
                 tools.push((ToolId::StopAll, MI_STOP_CIRCLE, crate::i18n::t("Stop All"), has_active, crate::i18n::t("Pause every active download now")));
                 tools.push((ToolId::Delete, MI_DELETE_OUTLINE, crate::i18n::t("Delete"), n_checked > 0, crate::i18n::t("Remove the checked rows from the list")));
                 tools.push((ToolId::VideoDl, MI_ONDEMAND_VIDEO, crate::i18n::t("Video"), true, crate::i18n::t("Download YouTube & Instagram videos, Shorts, and Reels")));
@@ -9269,35 +9518,90 @@ impl eframe::App for CraftApp {
                                         SortCol::Size => {
                                             cell_text_center(&p, crect, &size_s, 11.0, pl().dim);
                                         }
-                                        SortCol::Status => match &st {
-                                            Status::Downloading => {
-                                                // While a phase that moves no bytes is
-                                                // running, the text names it instead of
-                                                // sitting on a motionless 0%.
-                                                let text = if preparing.is_empty() {
-                                                    format!("{}% {}", (prog * 100.0) as u32, crate::i18n::t("Downloading"))
-                                                } else {
-                                                    preparing.clone()
-                                                };
-                                                status_bar_at(&p, crect, &text, prog, egui::Color32::from_rgb(0x38, 0xbd, 0xf8));
+                                        SortCol::Status => {
+                                            let row_hov = self.man.hover(&rrect);
+                                            let show_inline = row_hov && !matches!(st, Status::Completed) && crect.width() >= 96.0;
+                                            let status_r = if show_inline {
+                                                egui::Rect::from_min_max(
+                                                    crect.min,
+                                                    egui::pos2(crect.max.x - 48.0, crect.max.y),
+                                                )
+                                            } else {
+                                                crect
+                                            };
+                                            match &st {
+                                                Status::Downloading => {
+                                                    let text = if preparing.is_empty() {
+                                                        format!("{}% {}", (prog * 100.0) as u32, crate::i18n::t("Downloading"))
+                                                    } else {
+                                                        preparing.clone()
+                                                    };
+                                                    status_bar_at(&p, status_r, &text, prog, egui::Color32::from_rgb(0x38, 0xbd, 0xf8));
+                                                }
+                                                Status::Queued => {
+                                                    status_dot_at(&p, status_r, "Queued", pl().dim);
+                                                }
+                                                Status::Paused => {
+                                                    status_bar_at(
+                                                        &p,
+                                                        status_r,
+                                                        &format!("{}% {}", (prog * 100.0) as u32, crate::i18n::t("Paused")),
+                                                        prog,
+                                                        egui::Color32::from_rgb(0xf5, 0x9e, 0x0b),
+                                                    );
+                                                }
+                                                Status::Completed => {
+                                                    status_dot_at(&p, status_r, crate::i18n::t("Finished"), egui::Color32::from_rgb(0x34, 0xd3, 0x99));
+                                                }
+                                                Status::Failed(_) => {
+                                                    status_dot_at(&p, status_r, crate::i18n::t("Failed"), egui::Color32::from_rgb(0xf8, 0x71, 0x71));
+                                                }
                                             }
-                                            Status::Queued => {
-                                                status_dot_at(&p, crect, "Queued", pl().dim);
-                                            }
-                                            Status::Paused => {
-                                                status_bar_at(
-                                                    &p,
-                                                    crect,
-                                                    &format!("{}% {}", (prog * 100.0) as u32, crate::i18n::t("Paused")),
-                                                    prog,
-                                                    egui::Color32::from_rgb(0xf5, 0x9e, 0x0b),
+                                            if show_inline {
+                                                let cy = crect.center().y;
+                                                let b_can = egui::Rect::from_center_size(
+                                                    egui::pos2(crect.max.x - 14.0, cy),
+                                                    egui::vec2(20.0, 20.0),
                                                 );
-                                            }
-                                            Status::Completed => {
-                                                status_dot_at(&p, crect, crate::i18n::t("Finished"), egui::Color32::from_rgb(0x34, 0xd3, 0x99));
-                                            }
-                                            Status::Failed(_) => {
-                                                status_dot_at(&p, crect, crate::i18n::t("Failed"), egui::Color32::from_rgb(0xf8, 0x71, 0x71));
+                                                let b_pr = egui::Rect::from_center_size(
+                                                    egui::pos2(crect.max.x - 36.0, cy),
+                                                    egui::vec2(20.0, 20.0),
+                                                );
+                                                let (pr_icon, pr_act) = if matches!(st, Status::Downloading) {
+                                                    (MI_PAUSE, RowAct::Pause)
+                                                } else {
+                                                    (MI_PLAY, RowAct::Resume)
+                                                };
+                                                let h_pr = self.man.hover(&b_pr);
+                                                if h_pr {
+                                                    p.rect_filled(b_pr, 4.0, pl().surface_lt);
+                                                }
+                                                p.text(
+                                                    b_pr.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    pr_icon,
+                                                    crate::fonts::icon(14.5),
+                                                    if h_pr { pl().txt } else { pl().dim },
+                                                );
+                                                let vis_pr = b_pr.intersect(view);
+                                                if vis_pr.height() > 2.0 {
+                                                    self.hits.push((HitKind::RowInlineAct(pr_act, id), vis_pr));
+                                                }
+                                                let h_can = self.man.hover(&b_can);
+                                                if h_can {
+                                                    p.rect_filled(b_can, 4.0, wash(pl().error, 34));
+                                                }
+                                                p.text(
+                                                    b_can.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    MI_CANCEL,
+                                                    crate::fonts::icon(14.5),
+                                                    if h_can { pl().error } else { pl().error.gamma_multiply(0.85) },
+                                                );
+                                                let vis_can = b_can.intersect(view);
+                                                if vis_can.height() > 2.0 {
+                                                    self.hits.push((HitKind::RowInlineAct(RowAct::CancelDownload, id), vis_can));
+                                                }
                                             }
                                         },
                                         SortCol::Speed => {
@@ -10965,6 +11269,10 @@ impl eframe::App for CraftApp {
                                             );
                                             self.hits.push((HitKind::Btn(ButtonId::DResume), r));
                                         }
+                                        if active || paused || matches!(item.status, Status::Queued | Status::Failed(_)) {
+                                            let r = dp_button(ui, &self.man, "Cancel", false);
+                                            self.hits.push((HitKind::Btn(ButtonId::DCancel), r));
+                                        }
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
@@ -11720,6 +12028,13 @@ impl CraftApp {
                 self.video_error = None;
             }
             ButtonId::VideoAnalyze => self.start_video_analyze(),
+            ButtonId::VideoCancelAnalyze => {
+                self.video_rx = None;
+                self.video_thumb_rx = None;
+                self.video_analyzing = false;
+                self.video_status.clear();
+                self.video_error = Some("Analysis cancelled.".to_string());
+            }
             ButtonId::VideoFolder => {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.video_save_dir = p.to_string_lossy().to_string();
@@ -11936,6 +12251,12 @@ impl CraftApp {
                     } else {
                         self.pause(did);
                     }
+                }
+            }
+            ButtonId::DCancel => {
+                if let Some(did) = self.details_id.take() {
+                    self.det_for = None;
+                    self.cancel_and_delete(did);
                 }
             }
             ButtonId::DClose => {
@@ -12177,8 +12498,17 @@ impl CraftApp {
             CtxEntry::Sep,
             item("Resume / Retry", MI_PLAY, "Space", Resume),
             item("Pause", MI_PAUSE, "", Pause),
-            item("Redownload", MI_REPLAY, "", Redownload),
         ]);
+        if !matches!(d.status, Status::Completed) {
+            v.push(CtxEntry::Item {
+                label: t("Cancel download"),
+                icon: MI_CANCEL,
+                hint: "",
+                act: CancelDownload,
+                danger: true,
+            });
+        }
+        v.push(item("Redownload", MI_REPLAY, "", Redownload));
         const MEDIA: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "m4v", "ts", "3gp", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma"];
         const AUDIO: &[&str] = &["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma"];
         if matches!(d.status, Status::Completed) && MEDIA.contains(&ext.as_str()) {
@@ -12406,6 +12736,7 @@ impl CraftApp {
                     HitKind::SideRow(k) => format!("side:{k}"),
                     HitKind::SideToggle(n) => format!("sidetoggle:{n}"),
                     HitKind::Row(id) => format!("row:#{id}"),
+                    HitKind::RowInlineAct(_, id) => format!("rowact:#{id}"),
                     HitKind::RowCheck(id) => format!("check:#{id}"),
                     HitKind::HdrCol(c) => format!("hdr:{}", c.key()),
                     HitKind::HdrCheck => "hdrcheck".to_string(),
@@ -12500,6 +12831,32 @@ impl CraftApp {
                                     self.push_log(format!("Paused {n} download(s)."));
                                 }
                             }
+                            ToolId::CancelSel => {
+                                // Cancel checked unfinished downloads; with nothing checked,
+                                // cancel active/queued transfers and clean partial files.
+                                let mut ids: Vec<u64> = self
+                                    .selected_ids()
+                                    .into_iter()
+                                    .filter(|id| {
+                                        self.downloads
+                                            .iter()
+                                            .find(|d| d.id == *id)
+                                            .map(|d| !matches!(d.status, Status::Completed))
+                                            .unwrap_or(false)
+                                    })
+                                    .collect();
+                                if ids.is_empty() {
+                                    ids = self
+                                        .downloads
+                                        .iter()
+                                        .filter(|d| matches!(d.status, Status::Downloading | Status::Queued))
+                                        .map(|d| d.id)
+                                        .collect();
+                                }
+                                for id in ids {
+                                    self.cancel_and_delete(id);
+                                }
+                            }
                             ToolId::Delete => {
                                 let ids = self.selected_ids();
                                 let n = ids.len();
@@ -12557,6 +12914,11 @@ impl CraftApp {
                 HitKind::QMove(id, dir) => {
                     if clk {
                         self.move_in_queue(id, dir);
+                    }
+                }
+                HitKind::RowInlineAct(act, id) => {
+                    if clk {
+                        self.do_row_act(act, id);
                     }
                 }
                 HitKind::Row(id) => {

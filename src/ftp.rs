@@ -135,14 +135,9 @@ fn split_boxed<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(s: S) -> (Ctl
 /// Connect the control connection, TLS first when the URL asks for it, and
 /// read the greeting.
 async fn connect_control(t: &FtpTarget, connect_to: u64) -> Result<(CtlR, CtlW)> {
-    let tcp = tokio::time::timeout(
-        std::time::Duration::from_secs(connect_to),
-        tokio::net::TcpStream::connect((t.host.as_str(), t.port)),
-    )
-    .await
-    .map_err(|_| anyhow!("ftp connect timed out ({connect_to}s) — resuming"))?
-    .map_err(|e| anyhow!("ftp connect: {e}"))?;
-    let _ = tcp.set_nodelay(true);
+    let tcp = crate::sysproxy::connect_tcp_through_proxy(&t.host, t.port, connect_to, "")
+        .await
+        .map_err(|e| anyhow!("ftp connect: {e}"))?;
     match t.tls {
         Tls::None => {
             let (mut r, w) = split_boxed(tcp);
@@ -194,14 +189,9 @@ async fn open_data(t: &FtpTarget, pasv_text: &str) -> Result<tokio::net::TcpStre
         }
         _ => ip,
     };
-    let s = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        tokio::net::TcpStream::connect((host.as_str(), port)),
-    )
-    .await
-    .map_err(|_| anyhow!("ftp data connect timed out"))?
-    .map_err(|e| anyhow!("ftp data connect: {e}"))?;
-    let _ = s.set_nodelay(true);
+    let s = crate::sysproxy::connect_tcp_through_proxy(&host, port, 30, "")
+        .await
+        .map_err(|e| anyhow!("ftp data connect: {e}"))?;
     Ok(s)
 }
 

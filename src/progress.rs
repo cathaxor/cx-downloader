@@ -1405,8 +1405,8 @@ impl ProgressApp {
         if cb.clicked() && has_parts {
             self.parts_open = !self.parts_open;
         }
-        // Right cluster, right-aligned on the content edge: the concept's
-        // [Pause] [Close], swapping in whatever this state can actually do.
+        // Right cluster, right-aligned on the content edge:
+        // IDM-style [Pause] [Cancel] [Close] (or [Resume] / [Retry] / [Open]).
         let actions: Vec<(Option<DmIcon>, &str, &str)> = if done {
             vec![
                 (Some(DmIcon::Doc), "Open file", "file"),
@@ -1415,19 +1415,25 @@ impl ProgressApp {
             ]
         } else if failed {
             vec![
-                (Some(DmIcon::Folder), "Open folder", "dir"),
+                (Some(DmIcon::Play), "Retry", "resume"),
+                (Some(DmIcon::Close), "Cancel", "cancel_delete"),
                 (None, "Close", "close"),
             ]
         } else if paused {
             vec![
                 (Some(DmIcon::Play), "Resume", "resume"),
+                (Some(DmIcon::Close), "Cancel", "cancel_delete"),
                 (None, "Close", "close"),
             ]
         } else if !downloading {
-            vec![(None, "Cancel", "cancel"), (None, "Close", "close")]
+            vec![
+                (Some(DmIcon::Close), "Cancel", "cancel_delete"),
+                (None, "Close", "close"),
+            ]
         } else {
             vec![
                 (Some(DmIcon::Pause), "Pause", "pause"),
+                (Some(DmIcon::Close), "Cancel", "cancel_delete"),
                 (None, "Close", "close"),
             ]
         };
@@ -1443,8 +1449,18 @@ impl ProgressApp {
                 egui::pos2(o.x + right - w, o.y + HEAD_Y - 4.0),
                 egui::vec2(w, HEAD_H + 8.0),
             );
-            let b = ui.interact(r, egui::Id::new(("pg-act", act)), egui::Sense::click());
-            let col = if b.hovered() { pl().dm_txt } else { pl().dm_dim };
+            let mut b = ui.interact(r, egui::Id::new(("pg-act", act)), egui::Sense::click());
+            if *act == "cancel_delete" {
+                b = b.on_hover_text("Cancel download and delete partial files");
+            }
+            let is_cancel = *act == "cancel_delete";
+            let col = if b.hovered() {
+                if is_cancel { pl().dm_warn } else { pl().dm_txt }
+            } else if is_cancel {
+                pl().dm_warn.gamma_multiply(0.85)
+            } else {
+                pl().dm_dim
+            };
             if b.hovered() {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -1472,6 +1488,10 @@ impl ProgressApp {
                     "pause" => send_cmd(self.id, "pause"),
                     "resume" => send_cmd(self.id, "resume"),
                     "cancel" => send_cmd(self.id, "cancel"),
+                    "cancel_delete" => {
+                        send_cmd(self.id, "cancel_delete");
+                        Self::close_soon(&ctx);
+                    }
                     "close" => Self::close_soon(&ctx),
                     "file" => open_path(&item.dest_path()),
                     "dir" => {
@@ -1482,7 +1502,7 @@ impl ProgressApp {
                     _ => {}
                 }
             }
-            right -= w + 18.0;
+            right -= w + 16.0;
         }
         // No snapshot (finished, failed or not yet started): the header row
         // above *is* the whole section — it still holds the state actions.

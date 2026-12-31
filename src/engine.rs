@@ -494,8 +494,8 @@ impl EngineOpts {
         let u = reqwest::Url::parse(url).ok()?;
         let host = u.host_str()?.to_string();
         if host.parse::<std::net::IpAddr>().is_ok()
-            || !self.proxy_url.trim().is_empty()
-            || crate::sysproxy::proxy_for(url).is_some()
+            || crate::sysproxy::has_active_proxy_or_vpn(&self.proxy_url)
+            || crate::sysproxy::bind_local_ip().is_some()
         {
             return None;
         }
@@ -552,39 +552,26 @@ impl EngineOpts {
             // transfer, which wrongly kills big files on slow links.
             b = b.connect_timeout(std::time::Duration::from_secs(self.timeout_secs));
         }
-        let explicit_proxy = crate::sysproxy::normalize_proxy_url(&self.proxy_url);
-        let any_proxy = explicit_proxy.is_some() || crate::sysproxy::auto_configured();
-        // Only pin IPv4 local bind when direct (no proxy/VPN proxy active):
+        let any_proxy_or_vpn = crate::sysproxy::has_active_proxy_or_vpn(&self.proxy_url);
+        let bind_ip = crate::sysproxy::bind_local_ip();
+        // Only pin IPv4 local bind when direct with no VPN/proxy/custom interface:
         // forcing 0.0.0.0 breaks IPv6 loopback proxies (`[::1]`) and can interfere
-        // with dual-stack VPN adapters.
-        if !self.any_ip && !any_proxy {
+        // with dual-stack VPN / TUN adapters.
+        if !self.any_ip && !any_proxy_or_vpn && bind_ip.is_none() {
             b = b.local_address(std::net::IpAddr::from([0, 0, 0, 0]));
         }
         if !self.http2 {
             b = b.http1_only();
         }
-        if let Some(ref p) = explicit_proxy {
-            b = b.proxy(reqwest::Proxy::all(p)?);
-        } else {
-            // Dynamically evaluate live Windows System Proxy (Clash/v2ray/VPN proxy),
-            // PAC/WPAD scripts, and HTTP_PROXY/HTTPS_PROXY/ALL_PROXY env vars per
-            // request so connecting or disconnecting a VPN/proxy works immediately
-            // without restarting CX Downloader.
-            b = b.proxy(reqwest::Proxy::custom(|u| {
-                crate::sysproxy::proxy_for(u.as_str()).and_then(|p| reqwest::Url::parse(&p).ok())
-            }));
-        }
+        b = crate::sysproxy::apply_proxy(b, &self.proxy_url);
         Ok(b)
     }
 
     /// The proxy a download of `url` goes through: explicit proxy from Settings
-    /// (supporting HTTP, HTTPS, SOCKS4/SOCKS5), else live Windows System Proxy /
-    /// PAC / env proxy — passed to both reqwest and yt-dlp.
+    /// (supporting HTTP, HTTPS, SOCKS4/SOCKS5), live Windows System Proxy / PAC /
+    /// env vars, or auto-detected local SOCKS5 tunnel — passed to reqwest & yt-dlp.
     pub fn effective_proxy(&self, url: &str) -> Option<String> {
-        if let Some(norm) = crate::sysproxy::normalize_proxy_url(&self.proxy_url) {
-            return Some(norm);
-        }
-        crate::sysproxy::proxy_for(url)
+        crate::sysproxy::resolve_proxy_for(url, &self.proxy_url)
     }
 
     pub(crate) fn get(&self, client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
@@ -6118,7 +6105,10 @@ pub async fn playlist_entries(url: &str, opts: &EngineOpts) -> Result<(String, V
         cmd.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
     if let Some(p) = opts.effective_proxy(url) {
-        cmd.arg("--proxy").arg(p);
+        cmd.arg("--proxy").arg(&p);
+        cmd.env("HTTP_PROXY", &p)
+            .env("HTTPS_PROXY", &p)
+            .env("ALL_PROXY", &p);
     }
     cmd.arg("--").arg(url).stdin(std::process::Stdio::null());
     let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
@@ -7691,7 +7681,10 @@ async fn download_with_ytdlp(
         }
     }
     if let Some(p) = opts.effective_proxy(url) {
-        cmd.arg("--proxy").arg(p);
+        cmd.arg("--proxy").arg(&p);
+        cmd.env("HTTP_PROXY", &p)
+            .env("HTTPS_PROXY", &p)
+            .env("ALL_PROXY", &p);
     }
     if opts.overwrite_existing {
         cmd.arg("--force-overwrites");

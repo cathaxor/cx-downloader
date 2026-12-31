@@ -857,13 +857,34 @@ fn has_supported_js_runtime(bin_dir: &Path) -> bool {
 }
 
 fn installer_http_client() -> anyhow::Result<reqwest::Client> {
-    let client = reqwest::Client::builder()
+    let mut b = reqwest::Client::builder()
         .user_agent(format!("CXDownloader-Setup/{}", env!("CARGO_PKG_VERSION")))
-        .local_address(std::net::IpAddr::from([0, 0, 0, 0]))
         .http1_only()
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .build()?;
-    Ok(client)
+        .connect_timeout(std::time::Duration::from_secs(20));
+    #[cfg(windows)]
+    {
+        const SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        if winreg::native::get_hkcu_dword(SUBKEY, "ProxyEnable") == Some(1) {
+            if let Some(raw) = winreg::native::get_hkcu_string(SUBKEY, "ProxyServer") {
+                let first = raw.split(';').next().unwrap_or("").trim();
+                let addr = first.split_once('=').map(|(s, a)| {
+                    if s.eq_ignore_ascii_case("socks") || s.eq_ignore_ascii_case("socks5") {
+                        format!("socks5h://{a}")
+                    } else if a.contains("://") {
+                        a.to_string()
+                    } else {
+                        format!("http://{a}")
+                    }
+                }).unwrap_or_else(|| {
+                    if first.contains("://") { first.to_string() } else { format!("http://{first}") }
+                });
+                if let Ok(p) = reqwest::Proxy::all(&addr) {
+                    b = b.proxy(p);
+                }
+            }
+        }
+    }
+    Ok(b.build()?)
 }
 
 async fn installer_download_bytes(

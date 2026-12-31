@@ -93,10 +93,7 @@ pub fn install_ffmpeg() -> Result<PathBuf> {
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .user_agent(format!("CXDownloader/{}",crate::model::APP_VERSION))
-            .timeout(std::time::Duration::from_secs(300))
-            .build()?;
+        let client = crate::sysproxy::build_http_client(300, "")?;
         for name in ["ffmpeg", "ffprobe"] {
             let (url, digest) = download_spec(name)?;
             let bytes = client

@@ -760,7 +760,7 @@ pub fn refresh_site_rules() {
     }
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
     let got = rt.block_on(async {
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().ok()?;
+        let client = crate::sysproxy::build_http_client(10, "").ok()?;
         let r = client.get(SITE_RULES_URL).send().await.ok()?.error_for_status().ok()?;
         r.text().await.ok()
     });

@@ -410,21 +410,15 @@ pub enum RedirectTag {
 /// (`https://github.com/{repo}/releases/latest` -> `Location: .../releases/tag/<tag>`),
 /// avoiding `api.github.com` HTTP 403 rate limits on shared ISP/CGNAT IPs.
 pub async fn latest_tag_via_redirect(repo: &str, user_agent: &str) -> RedirectTag {
-    let mut b = reqwest::Client::builder()
-        .user_agent(user_agent)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(20));
     let explicit = crate::model::ui_pref_str("proxy_url", "");
-    if let Some(norm) = crate::sysproxy::normalize_proxy_url(&explicit) {
-        if let Ok(p) = reqwest::Proxy::all(&norm) {
-            b = b.proxy(p);
-        }
-    } else {
-        b = b.proxy(reqwest::Proxy::custom(|u| {
-            crate::sysproxy::proxy_for(u.as_str()).and_then(|p| reqwest::Url::parse(&p).ok())
-        }));
-    }
+    let b = crate::sysproxy::apply_proxy(
+        reqwest::Client::builder()
+            .user_agent(user_agent)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(20)),
+        &explicit,
+    );
     let Ok(client) = b.build() else {
         return RedirectTag::Unavailable;
     };
