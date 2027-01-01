@@ -36,6 +36,8 @@ impl RateLimiter {
     }
 
     /// The cap in force right now (bytes/s, 0 = unlimited).
+    /// `u64::MAX` = no global override active (uses `self.limit_bps`);
+    /// `0` = explicit global unlimited override; `> 0` = global cap.
     pub fn effective_limit(&self) -> u64 {
         match &self.global_bps {
             Some(g) => {
@@ -50,28 +52,43 @@ impl RateLimiter {
         }
     }
 
-    /// Wait until `bytes` may be passed on.
+    /// Wait until `bytes` may be passed on (wakes in ≤200ms slices so limit
+    /// changes, pauses, and cancellations respond immediately).
     pub async fn consume(&self, bytes: u64) {
-        let limit = self.effective_limit();
-        if limit == 0 || bytes == 0 {
+        if bytes == 0 {
             return;
         }
-        let wait_secs: f64 = {
-            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let (ref mut tokens, ref mut last) = *g;
-            let now = std::time::Instant::now();
-            let elapsed = now.duration_since(*last).as_secs_f64();
-            *last = now;
-            *tokens = (*tokens + elapsed * limit as f64).min(limit as f64 * 2.0);
-            *tokens -= bytes as f64;
-            if *tokens < 0.0 {
-                -(*tokens) / limit as f64
-            } else {
-                0.0
+        let mut remaining_bytes = bytes as f64;
+        loop {
+            let limit = self.effective_limit();
+            if limit == 0 {
+                return;
             }
-        };
-        if wait_secs > 0.0 {
-            tokio::time::sleep(std::time::Duration::from_secs_f64(wait_secs)).await;
+            let wait_secs: f64 = {
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let (ref mut tokens, ref mut last) = *g;
+                let now = std::time::Instant::now();
+                let elapsed = now.duration_since(*last).as_secs_f64();
+                *last = now;
+                *tokens = (*tokens + elapsed * limit as f64).min(limit as f64 * 2.0);
+                if remaining_bytes > 0.0 {
+                    *tokens -= remaining_bytes;
+                    remaining_bytes = 0.0;
+                }
+                if *tokens < 0.0 {
+                    -(*tokens) / limit as f64
+                } else {
+                    0.0
+                }
+            };
+            if wait_secs <= 0.0 {
+                return;
+            }
+            let step = wait_secs.min(0.2);
+            tokio::time::sleep(std::time::Duration::from_secs_f64(step)).await;
+            if wait_secs <= 0.2 {
+                return;
+            }
         }
     }
 }

@@ -159,8 +159,9 @@ fn windows_resources() -> Result<(), String> {
     std::fs::copy(&ico, scratch.join("icon.ico"))
         .map_err(|e| format!("copying the icon: {e}"))?;
 
-    let rc = format!(
-        r#"1 ICON "icon.ico"
+    let make_rc = |desc: &str, orig_name: &str| {
+        format!(
+            r#"1 ICON "icon.ico"
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},{d}
 PRODUCTVERSION {a},{b},{c},{d}
@@ -174,13 +175,13 @@ BLOCK "StringFileInfo"
 {{
 BLOCK "000004b0"
 {{
-VALUE "FileDescription", "{description}"
+VALUE "FileDescription", "{desc}"
 VALUE "FileVersion", "{version}.0"
 VALUE "ProductName", "{product}"
 VALUE "ProductVersion", "{version}"
 VALUE "CompanyName", "Abdulla Tech 49"
 VALUE "LegalCopyright", "\xA9 2026 CX Downloader"
-VALUE "OriginalFilename", "cx-downloader.exe"
+VALUE "OriginalFilename", "{orig_name}"
 }}
 }}
 BLOCK "VarFileInfo" {{
@@ -188,42 +189,63 @@ VALUE "Translation", 0x0, 0x04b0
 }}
 }}
 "#
-    );
-    std::fs::write(scratch.join("main.rc"), rc).map_err(|e| format!("writing the .rc: {e}"))?;
+        )
+    };
+    std::fs::write(scratch.join("main.rc"), make_rc(&description, "cx-downloader.exe"))
+        .map_err(|e| format!("writing main.rc: {e}"))?;
+    std::fs::write(
+        scratch.join("installer.rc"),
+        make_rc("CX Downloader Setup Wizard", "cx-installer.exe"),
+    )
+    .map_err(|e| format!("writing installer.rc: {e}"))?;
 
     if let Ok(rc_exe) = find_rc() {
-        let output = Command::new(&rc_exe)
-            .current_dir(&scratch)
-            .args(["/fo", "main.res", "main.rc"])
-            .output()
-            .map_err(|e| format!("running {}: {e}", rc_exe.display()))?;
-        if output.status.success() {
-            let res = scratch.join("main.res");
-            if res.is_file() {
-                println!("cargo:rustc-link-arg-bins={}", res.display());
-                return Ok(());
+        let mut ok_all = true;
+        for (bin, rc_file, res_file) in [
+            ("cx-downloader", "main.rc", "main.res"),
+            ("cx-installer", "installer.rc", "installer.res"),
+        ] {
+            let output = Command::new(&rc_exe)
+                .current_dir(&scratch)
+                .args(["/fo", res_file, rc_file])
+                .output()
+                .map_err(|e| format!("running {}: {e}", rc_exe.display()))?;
+            let res = scratch.join(res_file);
+            if output.status.success() && res.is_file() {
+                println!("cargo:rustc-link-arg-bin={bin}={}", res.display());
+            } else {
+                ok_all = false;
+                break;
             }
+        }
+        if ok_all {
+            return Ok(());
         }
     }
 
     let windres = find_windres()?;
-    let output = Command::new(&windres)
-        .current_dir(&scratch)
-        .args(["main.rc", "-o", "main.o"])
-        .output()
-        .map_err(|e| format!("running {}: {e}", windres.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} failed: {}",
-            windres.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    for (bin, rc_file, obj_file) in [
+        ("cx-downloader", "main.rc", "main.o"),
+        ("cx-installer", "installer.rc", "installer.o"),
+    ] {
+        let output = Command::new(&windres)
+            .current_dir(&scratch)
+            .args([rc_file, "-o", obj_file])
+            .output()
+            .map_err(|e| format!("running {}: {e}", windres.display()))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{} failed: {}",
+                windres.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let object = scratch.join(obj_file);
+        if !object.is_file() {
+            return Err(format!("windres produced no {obj_file}"));
+        }
+        println!("cargo:rustc-link-arg-bin={bin}={}", object.display());
     }
-    let object = scratch.join("main.o");
-    if !object.is_file() {
-        return Err("windres produced no object file".into());
-    }
-    println!("cargo:rustc-link-arg-bins={}", object.display());
     Ok(())
 }
 

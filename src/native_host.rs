@@ -761,18 +761,29 @@ pub fn refresh_site_rules() {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
     let got = rt.block_on(async {
         let client = crate::sysproxy::build_http_client(10, "").ok()?;
-        let r = client.get(SITE_RULES_URL).send().await.ok()?.error_for_status().ok()?;
-        r.text().await.ok()
+        let mut r = client.get(SITE_RULES_URL).send().await.ok()?.error_for_status().ok()?;
+        let mut buf = Vec::new();
+        while let Some(chunk) = r.chunk().await.ok()? {
+            if buf.len().saturating_add(chunk.len()) > 1024 * 1024 {
+                return None;
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        String::from_utf8(buf).ok()
     });
+    let _guard = crate::model::fs_lock("site-rules");
     let mine = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or_default();
     match got.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok().map(|v| (t, v))) {
         Some((text, v)) if v.is_object() && version(&v) > version(&mine) => {
             let _ = crate::model::atomic_write(&path, text.as_bytes());
         }
-        // Nothing newer: touch the file so the next check waits a day.
-        _ => {
-            let _ = crate::model::atomic_write(&path, serde_json::to_string_pretty(&mine).unwrap_or_default().as_bytes());
+        // Nothing newer: touch only if `mine` is a valid JSON object (never overwrite with "null").
+        _ if mine.is_object() => {
+            if let Ok(json) = serde_json::to_string_pretty(&mine) {
+                let _ = crate::model::atomic_write(&path, json.as_bytes());
+            }
         }
+        _ => {}
     }
 }
 
@@ -845,13 +856,23 @@ fn push_loop() {
             }
         }
         first = false;
+        // Prune removed queue IDs from `known` so long-lived native hosts don't grow unboundedly.
+        if known.len() > items.len() + 32 {
+            let live_ids: std::collections::HashSet<u64> = items.iter().map(|d| d.id).collect();
+            known.retain(|id, _| live_ids.contains(id));
+        }
         // Page-fetch requests the app is waiting on.
         if let Some(dir) = page_fetch_dir() {
             if let Ok(rd) = std::fs::read_dir(&dir) {
+                let mut active_req_ids = std::collections::HashSet::new();
                 for e in rd.flatten() {
                     let name = e.file_name().to_string_lossy().to_string();
                     let Some(id) = name.strip_suffix(".req.json") else { continue };
-                    if !safe_fetch_id(id) || asked.contains(id) {
+                    if !safe_fetch_id(id) {
+                        continue;
+                    }
+                    active_req_ids.insert(id.to_string());
+                    if asked.contains(id) {
                         continue;
                     }
                     asked.insert(id.to_string());
@@ -861,6 +882,9 @@ fn push_loop() {
                             "url": req.get("url"), "page": req.get("page"),
                         }));
                     }
+                }
+                if asked.len() > 64 {
+                    asked.retain(|id| active_req_ids.contains(id));
                 }
             }
         }
@@ -885,7 +909,13 @@ fn page_fetch_chunk(msg: &Incoming) -> Result<(), String> {
         return std::fs::write(dir.join(format!("{id}.err")), body.to_string()).map_err(|e| e.to_string());
     }
     if let Some(c) = msg.chunk.as_deref().filter(|c| !c.is_empty()) {
+        const MAX_PAGE_FETCH_BYTES: u64 = 256 * 1024 * 1024;
         let bytes = crate::model::base64_decode(c).ok_or("bad chunk")?;
+        let cur_len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        if cur_len.saturating_add(bytes.len() as u64) > MAX_PAGE_FETCH_BYTES {
+            let _ = std::fs::remove_file(&part);
+            return Err("page fetch exceeded 256 MiB limit".into());
+        }
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?;
         f.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -1018,7 +1048,7 @@ fn spawn_confirm(msg: &Incoming) {
         (Some(p), _) => Some(p),
         (None, r) => r,
     };
-    if let Some(r) = pick {
+    if let Some(r) = pick.filter(|s| s.starts_with("http://") || s.starts_with("https://")) {
         cmd.arg("--referer").arg(r);
     }
     // The dialog claims credentials from the owner-only inbox.

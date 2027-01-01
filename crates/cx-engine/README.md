@@ -62,8 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`cargo run --example get -- <url> [file]` runs a complete command-line downloader with a live
-progress line.
+Run `cargo test -p cx-engine` to exercise the full integration suite against a local test server.
 
 ### Hooks
 

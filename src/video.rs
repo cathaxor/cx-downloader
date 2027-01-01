@@ -78,9 +78,10 @@ pub fn is_instagram_collection_url(url: &str) -> bool {
         return first == "stories" && segs.len() >= 2;
     }
     segs.len() == 1
-        || segs
-            .get(1)
-            .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "reels" | "tagged" | "saved" | "feed"))
+        || (segs.len() == 2
+            && segs
+                .get(1)
+                .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "reels" | "tagged" | "saved" | "feed")))
 }
 
 /// Extract and deduplicate all `http://` / `https://` URLs from multi-line or
@@ -301,14 +302,18 @@ pub fn is_video_url(url: &str) -> bool {
 
 /// Checks if a URL specifically targets Instagram.
 pub fn is_instagram_url(url: &str) -> bool {
-    let low = url.trim().to_ascii_lowercase();
-    low.contains("instagram.com") || low.contains("cdninstagram.com")
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .is_some_and(|h| host_is(&h, "instagram.com") || host_is(&h, "cdninstagram.com"))
 }
 
 /// Checks if a URL specifically targets YouTube (including Shorts).
 pub fn is_youtube_url(url: &str) -> bool {
-    let low = url.trim().to_ascii_lowercase();
-    low.contains("youtube.com") || low.contains("youtu.be")
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .is_some_and(|h| host_is(&h, "youtube.com") || host_is(&h, "youtu.be"))
 }
 
 /// Analyzes a video URL using yt-dlp with default options.
@@ -382,12 +387,8 @@ where
     if let Some((name, path)) = js_rt {
         cmd.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
-    if let Some(p) = opts.effective_proxy(url) {
-        cmd.arg("--proxy").arg(&p);
-        cmd.env("HTTP_PROXY", &p)
-            .env("HTTPS_PROXY", &p)
-            .env("ALL_PROXY", &p);
-    }
+    let proxy_opt = opts.effective_proxy(url);
+    crate::engine::apply_ytdlp_proxy(&mut cmd, proxy_opt.as_deref());
 
     cmd.arg("--").arg(url).stdin(std::process::Stdio::null());
 

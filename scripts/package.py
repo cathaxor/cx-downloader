@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as temp:
         yt_dst=bindir/('yt-dlp.exe' if osname=='windows' else 'yt-dlp')
         shutil.copy2(a.ytdlp,yt_dst)
         if osname!='windows': yt_dst.chmod(0o755)
-    shutil.copy2(repo/'RELEASE-NOTES.md',root/'README.md')
+    shutil.copy2(repo/'README.md',root/'README.md')
+    shutil.copy2(repo/'RELEASE-NOTES.md',root/'RELEASE-NOTES.md')
     shutil.copy2(repo/'LICENSE',root/'LICENSE')
     for license_file in (repo/'assets/fonts').glob('OFL-*.txt'):
         shutil.copy2(license_file,root/license_file.name)

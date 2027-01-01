@@ -306,11 +306,24 @@ pub fn is_signed_firefox_xpi(path: &Path) -> bool {
     false
 }
 
+fn is_valid_chromium_ext_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
 /// Build the full list of allowed Chromium extension origins for native messaging:
-/// always includes the pinned unpacked extension ID, plus the cryptographic ID of
-/// any bundled `CXDownloader-Extension.crx` so `.crx` drag-and-drop connects instantly.
+/// always includes the pinned unpacked extension ID, the cryptographic ID of any
+/// bundled `CXDownloader-Extension.crx`, and any previously registered or live
+/// CX Downloader extension IDs so `.crx` upgrades never break native messaging.
 pub fn chromium_allowed_origins(app_dir: Option<&Path>) -> Vec<String> {
     let mut origins = vec![format!("chrome-extension://{PINNED_CHROMIUM_EXT_ID}/")];
+    let mut push_id = |id: &str| {
+        if is_valid_chromium_ext_id(id) {
+            let origin = format!("chrome-extension://{id}/");
+            if !origins.contains(&origin) {
+                origins.push(origin);
+            }
+        }
+    };
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     if let Some(d) = app_dir {
         search_dirs.push(d.to_path_buf());
@@ -327,10 +340,31 @@ pub fn chromium_allowed_origins(app_dir: Option<&Path>) -> Vec<String> {
         if let Some(crx) = discover_crx_file(&dir) {
             if let Ok(bytes) = std::fs::read(&crx) {
                 if let Some(id) = parse_crx3_extension_id(&bytes) {
-                    let origin = format!("chrome-extension://{id}/");
-                    if !origins.contains(&origin) {
-                        origins.push(origin);
+                    push_id(&id);
+                }
+            }
+        }
+    }
+    // Preserve previously registered CRX IDs from existing native-host manifest & heartbeat.
+    if let Some(cfg) = dirs::config_dir().map(|d| d.join("cx_downloader")) {
+        if let Ok(raw) = std::fs::read_to_string(cfg.join("native-host").join("chrome.json")) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(arr) = v.get("allowed_origins").and_then(|x| x.as_array()) {
+                    for item in arr.iter().filter_map(|x| x.as_str()).take(12) {
+                        if let Some(id) = item
+                            .strip_prefix("chrome-extension://")
+                            .and_then(|s| s.strip_suffix('/'))
+                        {
+                            push_id(id);
+                        }
                     }
+                }
+            }
+        }
+        if let Ok(raw) = std::fs::read_to_string(cfg.join("ext_heartbeat.json")) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(id) = v.get("ext_id").and_then(|x| x.as_str()) {
+                    push_id(id);
                 }
             }
         }

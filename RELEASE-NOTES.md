@@ -1,4 +1,27 @@
-# CX Downloader 1.4.4 — Massive RAM Reduction (~85% Lower Idle Memory) & Multi-Download Stability Fixes
+# CX Downloader 1.4.5 — Full Security, Stability, Tray, Proxy/VPN, Installer & Extension Bug-Fix Release
+
+## What's new in 1.4.5
+
+**Deep Tray Sleep, GPU Compatibility & Queue Fixes (`src/tray.rs`, `src/gpu.rs`, `src/app.rs`, `src/progress.rs`, `src/remote.rs`)**
+- **Instant Tray Left-Click / Double-Click Wake**: Registered `TrayIconEvent::set_event_handler` alongside the menu handler so waking CX Downloader from 0 FPS Deep Tray Sleep (~3–10 MB RAM) is instant on left-click or double-click.
+- **Instant Wake on Settings, Clipboard & Remote Web Dashboard**: Changes saved in `--settings`, URLs copied to clipboard, and Remote Web Dashboard API actions now wake Deep Tray Sleep immediately.
+- **Automatic OpenGL Fallback on Legacy Windows**: Automatically checks `d3d12.dll` availability and falls back to OpenGL (`Glow`) on Windows 7/8/Wine systems without DirectX 12 while keeping 0% discrete NVIDIA/AMD GPU usage on Windows 10/11.
+- **Reliable Queue Pumping & Cancel Command Delivery**: Cancelling or removing an active download now pumps `fill_next()` immediately, prevents entering Deep Tray Sleep while queued items are waiting, and retries `cmd.json` lock writes in the Progress window so Cancel clicks are never dropped.
+
+**Core Engine, Networking, Proxy/VPN & Protocol Fixes (`src/sysproxy.rs`, `src/engine.rs`, `crates/cx-engine`, `src/ftp.rs`, `src/torrent.rs`, `src/video.rs`, `src/selfupdate.rs`, `src/native_host.rs`)**
+- **Zero UTF-8 Crash Guarantees**: Eliminated char-boundary slicing panics on non-ASCII/Unicode filenames, FTP replies, YouTube JS parsing, log rotation, and Debrid error messages.
+- **Hardened Proxy / SOCKS5 / VPN / IPv6 Routing**: Added RFC 3986 percent-encoding/decoding for proxy passwords containing `@`, `:`, `/`, `#`, spaces; fixed `<local>` bypass leaking IPv6 literals; bracketed IPv6 in TCP/HTTP CONNECT/SOCKS5 handshakes with timeouts; prevented silent direct fallback on unsupported proxy schemes; fixed Windows default `fAutoDetect` breaking VPN adapter binding and stalling Tokio workers; fixed BitTorrent UDP tracker IP leaks when an HTTP/SOCKS proxy is active; fixed `yt-dlp` Direct/bypass handling and avoided breaking `ffmpeg` with `socks5h://` in `HTTP_PROXY`.
+- **Zero Task Leaks & Zero Sidecar Collisions**: Fixed `run_dce` detached 100ms polling task leak on Cancel/Pause; converted HLS, DASH, and BitTorrent workers to `JoinSet`; switched `.dcpart`/`.dcmeta`/`.dcftp`/`.hls*` sidecars from extension-replacing to suffix-appending (`video.mp4.dcpart` vs `video.mkv.dcpart`); validated `Content-Range` on every HTTP `206` response; fixed `RateLimiter` global `0` wiping out per-download caps; hardened remote ZIP extraction with streaming size cap & CRC-32 verification; added WebP thumbnail decoding (`image` `"webp"` feature) and fixed single Instagram Reel permalink classification.
+- **FTP, BitTorrent, Self-Update & Native Host Hardening**: Threaded credentials/proxies into segmented FTP and auto-reconnected dead FTP control channels; added BitTorrent tracker peer SSRF filtering and peer pool replenishment; fixed Windows self-update rollback & temp folder cleanup; hardened `--referer` validation and `site_rules.json` atomic updates.
+
+**Installer, Uninstaller, Browser Extension & CI Fixes (`src/installer.rs`, `src/browser_ext.rs`, `build.rs`, `browser-extension/`, `.github/workflows/portable.yml`)**
+- **Clean Uninstall & Upgrade Reliability**: Uninstaller now unregisters `NativeMessagingHosts` before `taskkill` (preventing browser respawn locks), deletes `.crx`/`.xpi`/`*.dcold`/legacy keys cleanly, and triggers self-deletion even when closed via `X`/`Alt+F4`. Setup now persists unchecked "Start with Windows" into `ui.json`, preserves custom install directories and existing CRX3 origins across upgrades, parses per-protocol Windows `ProxyServer` strings accurately, requires a fresh post-install extension heartbeat, and embeds separate PE `OriginalFilename` metadata per binary.
+- **Browser Extension MV3 & Cross-Browser Fixes**: Fixed Web Worker / Service Worker HLS/DASH sniffing (`tabId < 0` with web origin), scoped `cookiesFor()` to each tab's cookie store (fixing Incognito/Private & Firefox Container auth and privacy), fixed truthy `-1` `fileSize` check, fixed Chromium `Content-Disposition` filename race, eliminated per-iframe native-host ping storms, persisted active browser downloads in `storage.session` + `alarms` reconnect backup, fixed `F5` reload vs `#hash` media tracking, and fixed Firefox popup Clear persistence.
+- **CI & Packaging**: Eliminated parallel Mozilla AMO signing race, added automated version-sync checks, tightened workflow permissions, and fixed packaging script edge cases.
+
+---
+
+## Included from 1.4.4 — Massive RAM Reduction (~85% Lower Idle Memory) & Multi-Download Stability Fixes
 
 ## What's new in 1.4.4
 

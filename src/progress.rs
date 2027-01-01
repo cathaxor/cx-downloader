@@ -144,27 +144,36 @@ fn send_cmd_kv(action: &str, k: &str, v: serde_json::Value) {
         }
     }
 }
-fn send_cmd(id: u64, action: &str) {
-    let Some(p) = cmd_path() else { return };
-    let _guard = crate::model::fs_lock("cmd");
-    if !_guard.owned() { return; }
-    let mut v: serde_json::Value = std::fs::read_to_string(&p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!([]));
-    if let Some(arr) = v.as_array_mut() {
-        arr.retain(|e| !(e.get("id").and_then(|x| x.as_u64()) == Some(id)));
-        arr.push(serde_json::json!({ "id": id, "action": action }));
-        if let Ok(json) = serde_json::to_string_pretty(&v) {
-            if let Some(parent) = p.parent() {
-                let _ = std::fs::create_dir_all(parent);
+fn send_cmd(id: u64, action: &str) -> bool {
+    let Some(p) = cmd_path() else { return false };
+    for attempt in 0..4 {
+        let _guard = crate::model::fs_lock("cmd");
+        if !_guard.owned() {
+            if attempt < 3 {
+                std::thread::sleep(Duration::from_millis(40));
             }
-            let tmp = p.with_extension("tmp");
-            if std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(&tmp, &p);
+            continue;
+        }
+        let mut v: serde_json::Value = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| serde_json::json!([]));
+        if let Some(arr) = v.as_array_mut() {
+            arr.retain(|e| !(e.get("id").and_then(|x| x.as_u64()) == Some(id)));
+            arr.push(serde_json::json!({ "id": id, "action": action }));
+            if let Ok(json) = serde_json::to_string_pretty(&v) {
+                if let Some(parent) = p.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let tmp = p.with_extension("tmp");
+                if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &p).is_ok() {
+                    return true;
+                }
             }
         }
+        return false;
     }
+    false
 }
 
 /// Open a file/folder with the OS default handler on any platform.
@@ -649,16 +658,6 @@ impl eframe::App for ProgressApp {
         }
         if self.recenter && crate::model::center_window(ctx, egui::vec2(PG_W, want_h)) {
             self.recenter = false;
-        }
-        {
-            static PROG_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-            static PROG_TRIMMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !PROG_TRIMMED.load(std::sync::atomic::Ordering::Relaxed)
-                && PROG_T0.get_or_init(Instant::now).elapsed() >= Duration::from_secs(3)
-                && !PROG_TRIMMED.swap(true, std::sync::atomic::Ordering::SeqCst)
-            {
-                crate::tray::trim_memory();
-            }
         }
 
         let item = self.item.clone();
@@ -1495,12 +1494,13 @@ impl ProgressApp {
             );
             if b.clicked() {
                 match *act {
-                    "pause" => send_cmd(self.id, "pause"),
-                    "resume" => send_cmd(self.id, "resume"),
-                    "cancel" => send_cmd(self.id, "cancel"),
+                    "pause" => { let _ = send_cmd(self.id, "pause"); }
+                    "resume" => { let _ = send_cmd(self.id, "resume"); }
+                    "cancel" => { let _ = send_cmd(self.id, "cancel"); }
                     "cancel_delete" => {
-                        send_cmd(self.id, "cancel_delete");
-                        Self::close_soon(&ctx);
+                        if send_cmd(self.id, "cancel_delete") {
+                            Self::close_soon(&ctx);
+                        }
                     }
                     "close" => Self::close_soon(&ctx),
                     "file" => open_path(&item.dest_path()),

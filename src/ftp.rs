@@ -52,7 +52,11 @@ fn parse_target(url: &str) -> Result<FtpTarget> {
         "ftps" => Tls::Explicit,
         _ => return Err(anyhow!("not an ftp URL: {url}")),
     };
-    let host = u.host_str().unwrap_or("").to_string();
+    let host = u
+        .host_str()
+        .unwrap_or("")
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_string();
     if host.is_empty() {
         return Err(anyhow!("ftp URL has no host: {url}"));
     }
@@ -134,8 +138,8 @@ fn split_boxed<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(s: S) -> (Ctl
 
 /// Connect the control connection, TLS first when the URL asks for it, and
 /// read the greeting.
-async fn connect_control(t: &FtpTarget, connect_to: u64) -> Result<(CtlR, CtlW)> {
-    let tcp = crate::sysproxy::connect_tcp_through_proxy(&t.host, t.port, connect_to, "")
+async fn connect_control(t: &FtpTarget, connect_to: u64, explicit_proxy: &str) -> Result<(CtlR, CtlW)> {
+    let tcp = crate::sysproxy::connect_tcp_through_proxy(&t.host, t.port, connect_to, explicit_proxy)
         .await
         .map_err(|e| anyhow!("ftp connect: {e}"))?;
     match t.tls {
@@ -175,7 +179,7 @@ async fn greeting<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<()> {
 /// The data connection for a PASV reply. Servers behind NAT or malicious
 /// servers announcing loopback/link-local/private/unspecified addresses are
 /// steered back to the control connection's host to block PASV SSRF.
-async fn open_data(t: &FtpTarget, pasv_text: &str) -> Result<tokio::net::TcpStream> {
+async fn open_data(t: &FtpTarget, pasv_text: &str, explicit_proxy: &str) -> Result<tokio::net::TcpStream> {
     let (ip, port) = parse_pasv(pasv_text)?;
     let host = match ip.parse::<std::net::Ipv4Addr>() {
         Ok(a)
@@ -189,7 +193,7 @@ async fn open_data(t: &FtpTarget, pasv_text: &str) -> Result<tokio::net::TcpStre
         }
         _ => ip,
     };
-    let s = crate::sysproxy::connect_tcp_through_proxy(&host, port, 30, "")
+    let s = crate::sysproxy::connect_tcp_through_proxy(&host, port, 30, explicit_proxy)
         .await
         .map_err(|e| anyhow!("ftp data connect: {e}"))?;
     Ok(s)
@@ -264,14 +268,16 @@ async fn read_reply<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<(u32, String)>
         if text.len() > MAX_REPLY_BYTES {
             return Err(anyhow!("ftp server sent an overlong reply"));
         }
-        if line.len() >= 4 {
-            if let Ok(c) = line[..3].parse::<u32>() {
-                let sep = line.as_bytes()[3];
-                if open_code.is_none() && (sep == b' ' || sep == b'-') {
-                    open_code = Some(c);
-                }
-                if sep == b' ' && open_code == Some(c) {
-                    return Ok((c, text.trim().to_string()));
+        if raw.len() >= 4 && raw[..3].iter().all(u8::is_ascii_digit) {
+            if let Ok(code_str) = std::str::from_utf8(&raw[..3]) {
+                if let Ok(c) = code_str.parse::<u32>() {
+                    let sep = raw[3];
+                    if open_code.is_none() && (sep == b' ' || sep == b'-') {
+                        open_code = Some(c);
+                    }
+                    if sep == b' ' && open_code == Some(c) {
+                        return Ok((c, text.trim().to_string()));
+                    }
                 }
             }
         }
@@ -345,14 +351,7 @@ pub async fn download_ftp(
     download_ftp_single(url, dest, opts, shared, limiter).await
 }
 
-async fn download_ftp_single(
-    url: &str,
-    dest: &std::path::PathBuf,
-    opts: &EngineOpts,
-    shared: Arc<SharedState>,
-    limiter: Arc<RateLimiter>,
-) -> Result<()> {
-    let mut t = parse_target(url)?;
+fn apply_opts_creds(t: &mut FtpTarget, opts: &EngineOpts) {
     if t.user == "anonymous" && !opts.username.trim().is_empty() {
         let u = opts.username.trim();
         let p = opts.password.as_str();
@@ -363,6 +362,17 @@ async fn download_ftp_single(
             t.pass = p.to_string();
         }
     }
+}
+
+async fn download_ftp_single(
+    url: &str,
+    dest: &std::path::PathBuf,
+    opts: &EngineOpts,
+    shared: Arc<SharedState>,
+    limiter: Arc<RateLimiter>,
+) -> Result<()> {
+    let mut t = parse_target(url)?;
+    apply_opts_creds(&mut t, opts);
     if let Some(parent) = dest.parent() {
         if !parent.as_os_str().is_empty() {
             tokio::fs::create_dir_all(parent).await?;
@@ -374,7 +384,7 @@ async fn download_ftp_single(
 
     // Control connection with a connect timeout (a blackhole host must not
     // hang the queue forever), login, binary mode.
-    let (mut r, mut w) = ftp_login(&t, connect_to).await?;
+    let (mut r, mut w) = ftp_login(&t, connect_to, &opts.proxy_url).await?;
     // SIZE is optional (some servers hide it): unknown total still streams.
     let mut total: Option<u64> = None;
     let (code, text) = cmd(&mut w, &mut r, &format!("SIZE {}", t.path)).await?;
@@ -397,7 +407,7 @@ async fn download_ftp_single(
     }
     shared.downloaded.store(start_at, Ordering::SeqCst);
 
-    let tmp = dest.with_extension("dcpart");
+    let tmp = crate::engine::sidecar(dest, "dcpart");
     let mut stalled = 0u32;
     // The "REST rejected → restart from zero" fallback runs once per job.
     let mut restarted_from_zero = false;
@@ -410,7 +420,7 @@ async fn download_ftp_single(
         }
         crate::engine::wait_if_paused(&shared).await?;
         let len_before = tokio::fs::metadata(&tmp).await.map(|m| m.len()).unwrap_or(0);
-        match transfer_once(&t, &mut w, &mut r, &tmp, len_before, stall_secs, &shared, &limiter).await {
+        match transfer_once(&t, &mut w, &mut r, &tmp, len_before, stall_secs, &opts.proxy_url, &shared, &limiter).await {
             Ok(_) => {
                 // Clean end-of-transfer: accept only when SIZE is met (or
                 // unknown). A clean-but-short close resumes like a cut.
@@ -441,11 +451,6 @@ async fn download_ftp_single(
                 }
                 let msg = e.to_string();
                 if msg.contains("REST rejected") {
-                    // Server forgot our offset (or never resumes): one clean
-                    // restart from zero, never a second.
-                    // `start_at || len_before` alone let every later cut
-                    // restart again (the restart writes bytes): a server that
-                    // never resumes looped forever instead of failing.
                     if (start_at > 0 || len_before > 0) && !restarted_from_zero {
                         restarted_from_zero = true;
                         let _ = tokio::fs::remove_file(&tmp).await;
@@ -457,7 +462,6 @@ async fn download_ftp_single(
                         }
                         start_at = 0;
                         stalled = 0;
-                        // Rebind the sidecar to the fresh start.
                         crate::engine::resume_offset(dest, "dcpart", url, total, 1);
                         continue;
                     }
@@ -475,6 +479,11 @@ async fn download_ftp_single(
                     return Err(anyhow!("{e:#} [{attempt} tries]"));
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1 << stalled.min(4))).await;
+                // Reconnect control channel in case it timed out or was dropped by the server (e.g. 421).
+                if let Ok((nr, nw)) = ftp_login(&t, connect_to, &opts.proxy_url).await {
+                    r = nr;
+                    w = nw;
+                }
             }
         }
         // Completion check against SIZE when the server gave one.
@@ -489,7 +498,7 @@ async fn download_ftp_single(
         }
     }
     let _ = cmd(&mut w, &mut r, "QUIT").await;
-    tokio::fs::rename(&tmp, dest).await.map_err(|e| anyhow!(io_message(&e)))?;
+    crate::engine::replace_rename(&tmp, dest).await.map_err(|e| anyhow!(io_message(&e)))?;
     if !opts.expected_sha256.trim().is_empty() {
         if let Err(e) = crate::engine::verify_checksum(dest, &opts.expected_sha256).await {
             let _ = tokio::fs::remove_file(dest).await;
@@ -501,6 +510,7 @@ async fn download_ftp_single(
 
 /// One PASV+REST+RETR round ending in a clean transfer reply.
 /// Mid-stream cuts surface as errors so the retry loop resumes them.
+#[allow(clippy::too_many_arguments)]
 async fn transfer_once(
     t: &FtpTarget,
     w: &mut CtlW,
@@ -508,6 +518,7 @@ async fn transfer_once(
     tmp: &std::path::PathBuf,
     offset: u64,
     stall_secs: u64,
+    explicit_proxy: &str,
     shared: &Arc<SharedState>,
     limiter: &Arc<RateLimiter>,
 ) -> Result<bool> {
@@ -518,7 +529,7 @@ async fn transfer_once(
     // Open the data connection as soon as PASV names it, before RETR: some
     // servers (vsftpd, ProFTPD) wait for it before sending "150", while we
     // used to wait for "150" before connecting, so both sides waited.
-    let data_tcp = open_data(t, &text).await?;
+    let data_tcp = open_data(t, &text, explicit_proxy).await?;
     if offset > 0 {
         let (code, text) = cmd(w, r, &format!("REST {offset}")).await?;
         if !(300..400).contains(&code) {
@@ -579,8 +590,8 @@ async fn transfer_once(
 // ---- segmented FTP (IDM's FTPSession: several logins, one part each) --------
 
 /// Log in on a fresh control connection and switch to binary mode.
-async fn ftp_login(t: &FtpTarget, connect_to: u64) -> Result<(CtlR, CtlW)> {
-    let (mut r, mut w) = connect_control(t, connect_to).await?;
+async fn ftp_login(t: &FtpTarget, connect_to: u64, explicit_proxy: &str) -> Result<(CtlR, CtlW)> {
+    let (mut r, mut w) = connect_control(t, connect_to, explicit_proxy).await?;
     let (code, _) = cmd(&mut w, &mut r, &format!("USER {}", t.user)).await?;
     if code == 331 || code == 332 {
         let (code, text) = cmd(&mut w, &mut r, &format!("PASS {}", t.pass)).await?;
@@ -641,12 +652,12 @@ async fn ftp_part(
         crate::engine::wait_if_paused(&shared).await?;
         let before = done.load(Ordering::SeqCst);
         let attempt: Result<()> = async {
-            let (mut r, mut w) = ftp_login(&t, connect_to).await?;
+            let (mut r, mut w) = ftp_login(&t, connect_to, &opts.proxy_url).await?;
             let (code, text) = cmd(&mut w, &mut r, "PASV").await?;
             if !(200..300).contains(&code) {
                 return Err(anyhow!("ftp PASV refused ({code} {text})"));
             }
-            let data_tcp = open_data(&t, &text).await?;
+            let data_tcp = open_data(&t, &text, &opts.proxy_url).await?;
             let at = start + done.load(Ordering::SeqCst);
             if at > 0 {
                 let (code, text) = cmd(&mut w, &mut r, &format!("REST {at}")).await?;
@@ -718,8 +729,10 @@ async fn try_segmented_ftp(
     shared: &Arc<SharedState>,
     limiter: &Arc<RateLimiter>,
 ) -> Result<bool> {
-    let t = Arc::new(parse_target(url)?);
-    let (mut r, mut w) = ftp_login(&t, opts.timeout_secs.clamp(5, 120)).await?;
+    let mut t_raw = parse_target(url)?;
+    apply_opts_creds(&mut t_raw, opts);
+    let t = Arc::new(t_raw);
+    let (mut r, mut w) = ftp_login(&t, opts.timeout_secs.clamp(5, 120), &opts.proxy_url).await?;
     let (code, text) = cmd(&mut w, &mut r, &format!("SIZE {}", t.path)).await?;
     let _ = cmd(&mut w, &mut r, "QUIT").await;
     let total: u64 = if code == 213 { text.split_whitespace().last().and_then(|s| s.parse().ok()).unwrap_or(0) } else { 0 };
@@ -728,8 +741,8 @@ async fn try_segmented_ftp(
         return Ok(false);
     }
     let n = (connections.min(8) as u64).min(total / MIN_PART).max(2);
-    let data = dest.with_extension("dcftp");
-    let side = dest.with_extension("dcftpparts");
+    let data = crate::engine::sidecar(dest, "dcftp");
+    let side = crate::engine::sidecar(dest, "dcftpparts");
     // Resume a previous segmented run of the same file.
     let previous: Option<FtpParts> = std::fs::read_to_string(&side)
         .ok()
@@ -771,8 +784,16 @@ async fn try_segmented_ftp(
             r = set.join_next() => match r {
                 None => break,
                 Some(Ok(Ok(()))) => {}
-                Some(Ok(Err(e))) => { failed.get_or_insert(e); }
-                Some(Err(e)) => { failed.get_or_insert(anyhow!("ftp part: {e}")); }
+                Some(Ok(Err(e))) => {
+                    failed.get_or_insert(e);
+                    set.abort_all();
+                }
+                Some(Err(e)) => {
+                    if !e.is_cancelled() {
+                        failed.get_or_insert(anyhow!("ftp part: {e}"));
+                        set.abort_all();
+                    }
+                }
             },
             _ = tick.tick() => save(),
         }
@@ -781,7 +802,7 @@ async fn try_segmented_ftp(
     if let Some(e) = failed {
         return Err(e);
     }
-    tokio::fs::rename(&data, dest).await.map_err(|e| anyhow!(io_message(&e)))?;
+    crate::engine::replace_rename(&data, dest).await.map_err(|e| anyhow!(io_message(&e)))?;
     let _ = std::fs::remove_file(&side);
     Ok(true)
 }
@@ -1102,7 +1123,7 @@ mod tests {
         // (`ftps://` on a port other than 990 means explicit, so the target
         // is built directly to reach a test port.)
         let t = FtpTarget { host: "localhost".into(), port: addr.port(), user: "anonymous".into(), pass: "x".into(), path: "/file.bin".into(), tls: Tls::Implicit };
-        let (mut r, mut w) = ftp_login(&t, 10).await.expect("implicit login");
+        let (mut r, mut w) = ftp_login(&t, 10, "").await.expect("implicit login");
         // Several encrypted connections at once (segmented FTPS).
         let big: Vec<u8> = (0..9_000_000u32).map(|i| (i.wrapping_mul(13) % 241) as u8).collect();
         let seg = spawn_ftp_tls(big.clone(), None, Some(test_tls()), false).await;

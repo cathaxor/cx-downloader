@@ -506,6 +506,7 @@ async fn handle_client_peer<S: AsyncReadExt + AsyncWriteExt + Unpin>(
                     let _ = action_tx_ref.send(RemoteAction::AddDownload {
                         url: trimmed.to_string(),
                     });
+                    crate::tray::nudge_paint();
                     write_response(&mut socket, "200 OK", "application/json", r#"{"status":"ok"}"#).await;
                     return;
                 }
@@ -552,6 +553,7 @@ async fn handle_client_peer<S: AsyncReadExt + AsyncWriteExt + Unpin>(
                     return;
                 }
             }
+            crate::tray::nudge_paint();
             write_response(&mut socket, "200 OK", "application/json", r#"{"status":"ok"}"#).await;
         } else {
             write_response(
@@ -567,8 +569,10 @@ async fn handle_client_peer<S: AsyncReadExt + AsyncWriteExt + Unpin>(
             let act = v.get("action").and_then(|a| a.as_str()).unwrap_or("");
             if act == "start" {
                 let _ = action_tx_ref.send(RemoteAction::StartQueue);
+                crate::tray::nudge_paint();
             } else if act == "stop" {
                 let _ = action_tx_ref.send(RemoteAction::StopQueue);
+                crate::tray::nudge_paint();
             } else {
                 write_response(
                     &mut socket,

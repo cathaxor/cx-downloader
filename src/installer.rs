@@ -97,6 +97,7 @@ struct InstallerApp {
     ext_incognito_live: Option<bool>,
     ext_launch_note: String,
     last_ext_check: std::time::Instant,
+    install_finished_secs: u64,
     progress: f32,
     status_text: String,
     install_progress: Arc<std::sync::Mutex<(f32, String)>>,
@@ -111,11 +112,7 @@ struct InstallerApp {
 
 impl Default for InstallerApp {
     fn default() -> Self {
-        let default_dir = dirs::data_local_dir()
-            .map(|p| p.join("Programs\\CX Downloader"))
-            .unwrap_or_else(|| PathBuf::from("C:\\Program Files\\CX Downloader"))
-            .to_string_lossy()
-            .to_string();
+        let default_dir = get_installed_dir().to_string_lossy().to_string();
 
         Self {
             is_uninstaller: false,
@@ -137,6 +134,7 @@ impl Default for InstallerApp {
             last_ext_check: std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(10))
                 .unwrap_or_else(std::time::Instant::now),
+            install_finished_secs: 0,
             progress: 0.0,
             status_text: "Ready to install".to_string(),
             install_progress: Arc::new(std::sync::Mutex::new((0.0, "Ready to install".to_string()))),
@@ -188,6 +186,14 @@ impl eframe::App for InstallerApp {
         visuals.selection.bg_fill = egui::Color32::from_rgb(0x25, 0x63, 0xeb);
         visuals.override_text_color = Some(egui::Color32::from_rgb(0xf1, 0xf5, 0xf9));
         ctx.set_visuals(visuals);
+
+        // If the user closes the Uninstall Finished window via titlebar X or Alt+F4,
+        // still schedule self-deletion of uninstall.exe and the empty install folder.
+        if self.step == Step::UninstallFinished
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            schedule_self_delete_and_exit();
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(0x0d, 0x11, 0x17)).inner_margin(egui::Margin::same(24)))
@@ -420,6 +426,10 @@ impl InstallerApp {
                     return;
                 }
             }
+            self.install_finished_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             self.step = Step::Finished;
         }
     }
@@ -429,7 +439,7 @@ impl InstallerApp {
         // the instant the user drops the .crx or opens the signed .xpi.
         if self.last_ext_check.elapsed() >= std::time::Duration::from_secs(1) {
             self.last_ext_check = std::time::Instant::now();
-            let (conn, ver, inc) = read_live_ext_heartbeat();
+            let (conn, ver, inc) = read_live_ext_heartbeat(self.install_finished_secs);
             self.ext_connected_live = conn;
             self.ext_ver_live = ver;
             self.ext_incognito_live = inc;
@@ -765,7 +775,9 @@ const EMBEDDED_XPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_x
 const EMBEDDED_YTDLP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_ytdlp.bin"));
 
 /// Read live extension connection status from `%APPDATA%\cx_downloader\ext_heartbeat.json`.
-fn read_live_ext_heartbeat() -> (bool, String, Option<bool>) {
+/// Requires `last_seen_secs >= min_seen_secs` so a stale heartbeat written before an
+/// upgrade never falsely reports the extension as connected.
+fn read_live_ext_heartbeat(min_seen_secs: u64) -> (bool, String, Option<bool>) {
     let Some(path) = dirs::config_dir().map(|d| d.join("cx_downloader").join("ext_heartbeat.json")) else {
         return (false, String::new(), None);
     };
@@ -782,7 +794,7 @@ fn read_live_ext_heartbeat() -> (bool, String, Option<bool>) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let connected = now >= last && (now - last) < 180;
+    let connected = last >= min_seen_secs && now >= last && (now - last) < 180;
     let ver = v.get("ext_version").and_then(|s| s.as_str()).unwrap_or("").to_string();
     let inc = v.get("incognito_allowed").and_then(|b| b.as_bool());
     (connected, ver, inc)
@@ -856,32 +868,71 @@ fn has_supported_js_runtime(bin_dir: &Path) -> bool {
     false
 }
 
+fn parse_windows_proxy_for_https(raw: &str) -> Option<String> {
+    let mut https_p = None;
+    let mut socks_p = None;
+    let mut http_p = None;
+    for part in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((scheme, addr)) = part.split_once('=') {
+            let addr = addr.trim();
+            if addr.is_empty() {
+                continue;
+            }
+            match scheme.trim().to_ascii_lowercase().as_str() {
+                "https" => {
+                    https_p = Some(if addr.contains("://") { addr.to_string() } else { format!("http://{addr}") });
+                }
+                "socks" | "socks5" | "socks5h" => {
+                    socks_p = Some(if addr.contains("://") { addr.to_string() } else { format!("socks5h://{addr}") });
+                }
+                "socks4" | "socks4a" => {
+                    socks_p = Some(if addr.contains("://") { addr.to_string() } else { format!("socks4a://{addr}") });
+                }
+                "http" => {
+                    http_p = Some(if addr.contains("://") { addr.to_string() } else { format!("http://{addr}") });
+                }
+                _ => {}
+            }
+        } else {
+            return Some(if part.contains("://") {
+                part.to_string()
+            } else {
+                format!("http://{part}")
+            });
+        }
+    }
+    https_p.or(socks_p).or(http_p)
+}
+
 fn installer_http_client() -> anyhow::Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
         .user_agent(format!("CXDownloader-Setup/{}", env!("CARGO_PKG_VERSION")))
         .http1_only()
         .connect_timeout(std::time::Duration::from_secs(20));
+    let mut picked: Option<String> = None;
     #[cfg(windows)]
     {
         const SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
         if winreg::native::get_hkcu_dword(SUBKEY, "ProxyEnable") == Some(1) {
             if let Some(raw) = winreg::native::get_hkcu_string(SUBKEY, "ProxyServer") {
-                let first = raw.split(';').next().unwrap_or("").trim();
-                let addr = first.split_once('=').map(|(s, a)| {
-                    if s.eq_ignore_ascii_case("socks") || s.eq_ignore_ascii_case("socks5") {
-                        format!("socks5h://{a}")
-                    } else if a.contains("://") {
-                        a.to_string()
-                    } else {
-                        format!("http://{a}")
-                    }
-                }).unwrap_or_else(|| {
-                    if first.contains("://") { first.to_string() } else { format!("http://{first}") }
-                });
-                if let Ok(p) = reqwest::Proxy::all(&addr) {
-                    b = b.proxy(p);
+                picked = parse_windows_proxy_for_https(&raw);
+            }
+        }
+    }
+    if picked.is_none() {
+        for k in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
+            if let Ok(v) = std::env::var(k) {
+                let t = v.trim();
+                if !t.is_empty() {
+                    picked = Some(if t.contains("://") { t.to_string() } else { format!("http://{t}") });
+                    break;
                 }
             }
+        }
+    }
+    if let Some(addr) = picked {
+        if let Ok(p) = reqwest::Proxy::all(&addr) {
+            b = b.proxy(p);
         }
     }
     Ok(b.build()?)
@@ -1236,13 +1287,28 @@ fn safe_replace_file(dest: &Path, src: Option<&Path>, embedded: &[u8]) -> anyhow
     }
     let first_err = last_err.unwrap_or_else(|| std::io::Error::other("write failed"));
     if dest.exists() {
-        // Rename locked binary aside and retry once.
-        std::fs::rename(dest, &old).map_err(|_| first_err)?;
+        // Rename locked binary aside (using a unique suffix if `.dcold` is also locked) and retry once.
+        let backup = if std::fs::rename(dest, &old).is_ok() {
+            old
+        } else {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let unique_old = PathBuf::from(format!(
+                "{}.{}.{}.dcold",
+                dest.display(),
+                std::process::id(),
+                ms
+            ));
+            std::fs::rename(dest, &unique_old).map_err(|_| first_err)?;
+            unique_old
+        };
         if let Err(e) = write_direct() {
-            let _ = std::fs::rename(&old, dest);
+            let _ = std::fs::rename(&backup, dest);
             return Err(e.into());
         }
-        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::remove_file(&backup);
         Ok(())
     } else {
         Err(first_err.into())
@@ -1333,9 +1399,10 @@ fn perform_installation(
     let curr_dir = curr_exe.parent().unwrap_or(Path::new("."));
     let installed_exe = target.join("cx-downloader.exe");
 
-    // Auto-close any running CX Downloader instance before replacing binaries.
+    // Always auto-close any running CX Downloader instances (even when installing
+    // to a different folder, so shared helpers/native-host processes release locks).
     #[cfg(windows)]
-    if installed_exe.exists() {
+    {
         set_install_progress(progress, 0.10, "Closing running CX Downloader instances…");
         close_running_app_instances();
     }
@@ -1393,10 +1460,11 @@ fn perform_installation(
         }
     }
 
-    // 4. Autostart with Windows (in-process Win32 Registry — zero subprocesses)
-    if autostart && installed_exe.exists() {
-        #[cfg(windows)]
-        {
+    // 4. Autostart with Windows (in-process Win32 Registry + persist into ui.json so
+    // CraftApp::new() respects the user's explicit checked/unchecked installer choice).
+    #[cfg(windows)]
+    {
+        if autostart && installed_exe.exists() {
             let exe_str = installed_exe.to_string_lossy();
             let want = format!("\"{}\" --startup", exe_str);
             let _ = winreg::native::set_hkcu_string(
@@ -1404,6 +1472,30 @@ fn perform_installation(
                 "CX Downloader",
                 &want,
             );
+        } else {
+            let _ = winreg::native::delete_hkcu_value(
+                r"Software\Microsoft\Windows\CurrentVersion\Run",
+                "CX Downloader",
+            );
+            let _ = winreg::native::delete_hkcu_value(
+                r"Software\Microsoft\Windows\CurrentVersion\Run",
+                "Download Craft",
+            );
+        }
+        if let Some(cfg_dir) = dirs::config_dir().map(|d| d.join("cx_downloader")) {
+            let _ = std::fs::create_dir_all(&cfg_dir);
+            let ui_path = cfg_dir.join("ui.json");
+            let mut val: serde_json::Value = std::fs::read_to_string(&ui_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .filter(|v: &serde_json::Value| v.is_object())
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("start_with_windows".to_string(), serde_json::Value::Bool(autostart));
+                if let Ok(json) = serde_json::to_string_pretty(&val) {
+                    let _ = std::fs::write(&ui_path, json);
+                }
+            }
         }
     }
 
@@ -1521,48 +1613,8 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
     // Resolve install directory BEFORE deleting the Uninstall registry key.
     let target_dir = get_installed_dir();
 
-    // 1. Terminate all running instances of CX Downloader
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "cx-downloader.exe", "/T"])
-            .creation_flags(0x0800_0000)
-            .output();
-        std::thread::sleep(std::time::Duration::from_millis(300));
-    }
-
-    // 2. Remove Desktop Shortcut
-    if let Some(desktop) = dirs::desktop_dir() {
-        let lnk = desktop.join("CX Downloader.lnk");
-        let _ = std::fs::remove_file(&lnk);
-    }
-
-    // 3. Remove Start Menu Shortcut & folder
-    if let Some(data) = dirs::data_dir() {
-        let sm_dir = data.join("Microsoft\\Windows\\Start Menu\\Programs\\CX Downloader");
-        let _ = std::fs::remove_dir_all(&sm_dir);
-        let sm_lnk = data.join("Microsoft\\Windows\\Start Menu\\Programs\\CX Downloader.lnk");
-        let _ = std::fs::remove_file(&sm_lnk);
-    }
-
-    // 4. Remove registry keys (Autostart, DirectX GPU Preference, Uninstall)
-    #[cfg(windows)]
-    {
-        let _ = winreg::native::delete_hkcu_value(
-            r"Software\Microsoft\Windows\CurrentVersion\Run",
-            "CX Downloader",
-        );
-        let _ = winreg::native::delete_hkcu_value(
-            r"Software\Microsoft\Windows\CurrentVersion\Run",
-            "cx-downloader",
-        );
-        let _ = winreg::native::delete_hkcu_key(
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXDownloader",
-        );
-    }
-
-    // 5. Unregister native messaging hosts
+    // 1. Unregister native messaging hosts & delete host launchers FIRST so open
+    // browsers cannot respawn `cx-downloader.exe --native-host` while we uninstall!
     #[cfg(windows)]
     {
         let keys = [
@@ -1588,6 +1640,49 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
         for k in keys {
             let _ = winreg::native::delete_hkcu_key(k);
         }
+        if let Some(nh) = dirs::config_dir().map(|d| d.join("cx_downloader").join("native-host")) {
+            let _ = std::fs::remove_dir_all(nh);
+        }
+    }
+
+    // 2. Terminate all running instances of CX Downloader (after unregistering native host)
+    #[cfg(windows)]
+    {
+        close_running_app_instances();
+    }
+
+    // 3. Remove Desktop Shortcut
+    if let Some(desktop) = dirs::desktop_dir() {
+        let lnk = desktop.join("CX Downloader.lnk");
+        let _ = std::fs::remove_file(&lnk);
+    }
+
+    // 4. Remove Start Menu Shortcut & folder
+    if let Some(data) = dirs::data_dir() {
+        let sm_dir = data.join("Microsoft\\Windows\\Start Menu\\Programs\\CX Downloader");
+        let _ = std::fs::remove_dir_all(&sm_dir);
+        let sm_lnk = data.join("Microsoft\\Windows\\Start Menu\\Programs\\CX Downloader.lnk");
+        let _ = std::fs::remove_file(&sm_lnk);
+    }
+
+    // 5. Remove registry keys (Autostart, DirectX GPU Preference, Uninstall)
+    #[cfg(windows)]
+    {
+        let _ = winreg::native::delete_hkcu_value(
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            "CX Downloader",
+        );
+        let _ = winreg::native::delete_hkcu_value(
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            "cx-downloader",
+        );
+        let _ = winreg::native::delete_hkcu_value(
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            "Download Craft",
+        );
+        let _ = winreg::native::delete_hkcu_key(
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXDownloader",
+        );
     }
 
     // 6. Optionally clean user data and configuration
@@ -1598,6 +1693,7 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
         }
         if let Some(loc) = dirs::data_local_dir() {
             let _ = std::fs::remove_dir_all(loc.join("cx_downloader"));
+            let _ = std::fs::remove_dir_all(loc.join("download_craft"));
             let _ = std::fs::remove_dir_all(loc.join("downloadcraft"));
         }
     }
@@ -1621,6 +1717,8 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
             "cx-downloader.exe",
             "cx-downloader.exe.dcold",
             "uninstall.exe.dcold",
+            "CXDownloader-Extension.crx",
+            "CXDownloader-Firefox.xpi",
             "README.md",
             "HOW-TO-USE.txt",
             "LICENSE",
@@ -1628,6 +1726,18 @@ fn perform_uninstallation(remove_user_data: bool) -> anyhow::Result<()> {
             let p = target_dir.join(f);
             if p != curr_exe && p.is_file() {
                 let _ = std::fs::remove_file(&p);
+            }
+        }
+        // Also remove any uniquely suffixed `*.dcold` upgrade backups in `target_dir`.
+        if let Ok(entries) = std::fs::read_dir(&target_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p != curr_exe
+                    && p.is_file()
+                    && entry.file_name().to_string_lossy().ends_with(".dcold")
+                {
+                    let _ = std::fs::remove_file(&p);
+                }
             }
         }
         for d in ["browser-extension", "browser-extension-firefox"] {

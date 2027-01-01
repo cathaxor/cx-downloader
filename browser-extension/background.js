@@ -8,14 +8,15 @@ const WORKER_START_TIME = Date.now();
 const GRACE_MS = 15_000; // ignore our own fallback re-downloads
 const seen = new Map(); // url -> timestamp (loop guard)
 let hostOk = true;
+let lastHostReached = true;
 let lastHostError = "";
 let lastFallbackError = "";
 // Must match manifest version + content.js EXT_VER. Tabs running an older
 // content script are rejected with a "reload the tab" error instead of
 // failing mysteriously (their extension APIs are gone after a reload).
 const EXT_VER = (() => {
-  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.4.2"; }
-  catch (e) { return "1.4.2"; }
+  try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.4.5"; }
+  catch (e) { return "1.4.5"; }
 })();
 
 // Never observe, sniff, or interfere with traffic initiated by VPNs or any other extension.
@@ -24,6 +25,7 @@ function isExtensionRequest(details) {
   const src = details.initiator || details.originUrl || details.documentUrl || "";
   if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)) return true;
   if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(details.url || "")) return true;
+  if (typeof details.tabId === "number" && details.tabId < 0 && !/^https?:/i.test(src)) return true;
   return false;
 }
 
@@ -163,12 +165,34 @@ function hostBlocked(url, blockHosts) {
   }
 }
 
-// Curated cookies for ONE url only (same-host). Never logged. Whole
-// name=value pairs only — a byte cut could split a pair and corrupt auth.
-async function cookiesFor(url) {
+// Curated cookies for ONE url only (same-host, scoped to the tab's own cookie
+// store so Incognito/Private windows and Firefox Containers never leak or mix
+// with the default cookie jar). Never logged.
+async function resolveStoreId(tabId, explicitStoreId) {
+  if (explicitStoreId) return explicitStoreId;
+  if (typeof tabId !== "number" || tabId < 0) return undefined;
+  try {
+    if (api.tabs && api.tabs.get) {
+      const t = await api.tabs.get(tabId);
+      if (t && t.cookieStoreId) return t.cookieStoreId;
+    }
+  } catch (e) {}
+  try {
+    if (api.cookies && api.cookies.getAllCookieStores) {
+      const stores = await api.cookies.getAllCookieStores();
+      const hit = Array.isArray(stores) && stores.find((s) => Array.isArray(s.tabIds) && s.tabIds.includes(tabId));
+      if (hit && hit.id) return hit.id;
+    }
+  } catch (e) {}
+  return undefined;
+}
+
+async function cookiesFor(url, tabId, explicitStoreId) {
   try {
     if (!chrome.cookies || !chrome.cookies.getAll) return null;
-    const list = await api.cookies.getAll({ url });
+    const storeId = await resolveStoreId(tabId, explicitStoreId);
+    const query = storeId ? { url, storeId } : { url };
+    const list = await api.cookies.getAll(query);
     if (!list || !list.length) return null;
     const pairs = list
       .filter((c) => c && c.name)
@@ -292,7 +316,9 @@ async function sendToHost(url, filename, extra) {
       pageOnly = fromPage && !fromNet;
     }
     if (!cookie && /^https?:\/\//i.test(url) && !pageOnly) {
-      cookie = await cookiesFor(url); // best-effort, same-host only
+      const reqTabId = extra && typeof extra.tabId === "number" ? extra.tabId : undefined;
+      const reqStoreId = extra && extra.cookieStoreId ? extra.cookieStoreId : undefined;
+      cookie = await cookiesFor(url, reqTabId, reqStoreId); // best-effort, same-host + same store only
       // CDN hosts (fbcdn/lookaside) carry no cookies of their own — fall
       // back to the page's session cookies so expiring signed URLs keep
       // working without a page reload.
@@ -310,7 +336,9 @@ async function sendToHost(url, filename, extra) {
           const social = socialPage && socialTarget;
           // Cross-host session cookies are limited to known platform delivery hosts.
           const youtubeBridge = /(^|\.)youtube\.com$/.test(ph) && /(^|\.)googlevideo\.com$/.test(uh);
-          if (uh !== ph && (social || youtubeBridge || (vimeoTarget && DCRank.vimeoVideoPage(pageUrl)))) cookie = await cookiesFor(pageUrl);
+          if (uh !== ph && (social || youtubeBridge || (vimeoTarget && DCRank.vimeoVideoPage(pageUrl)))) {
+            cookie = await cookiesFor(pageUrl, reqTabId, reqStoreId);
+          }
         } catch (e) { /* host parse failed: no cookies */ }
       }
     }
@@ -341,10 +369,22 @@ async function sendToHost(url, filename, extra) {
       dur: (extra && extra.dur) || null,
       audioExpected: !!(extra && extra.audioExpected),
     });
-    return !!res && (res.type === "ok" || res.type === "pong");
+    if (res && (res.type === "ok" || res.type === "pong")) {
+      lastHostReached = true;
+      lastHostError = "";
+      return true;
+    }
+    if (res && res.type === "error") {
+      lastHostReached = true;
+      lastHostError = res.error || "download rejected by CX Downloader";
+      return false;
+    }
+    lastHostReached = false;
+    return false;
   } catch (e) {
     // Console-visible: this is the first thing to look at when clicks seem to
     // do nothing (browser console: "No such native application", etc.).
+    lastHostReached = false;
     lastHostError = (e && e.message) || String(e);
     console.error("[cx-downloader] native host '" + HOST + "' failed:", lastHostError);
     return false;
@@ -749,7 +789,7 @@ try {
     chrome.webRequest.onSendHeaders.addListener((details) => {
       try {
         if (!SNIFF_REQUEST_TYPES.has(details.type) || typeof DCRank === "undefined") return;
-        if (isExtensionRequest(details) || details.tabId < 0) return;
+        if (isExtensionRequest(details)) return;
         const picked = DCRank.forwardHeaders(details.requestHeaders);
         if (picked.referer || picked.cookie || Object.keys(picked.headers).length) {
           rememberAuth(requestAuth, details.requestId, picked, 1000);
@@ -760,7 +800,7 @@ try {
   if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
     chrome.webRequest.onHeadersReceived.addListener(
       (details) => {
-        if (isExtensionRequest(details) || details.tabId < 0) return;
+        if (isExtensionRequest(details)) return;
         if (details.tabId >= 0) {
           if (details.type === "main_frame" || details.type === "sub_frame") noteTabOrigin(details.tabId, details.url);
           if (details.initiator) noteTabOrigin(details.tabId, details.initiator);
@@ -779,21 +819,31 @@ try {
 } catch (e) { /* webRequest unavailable (Firefox MV3 w/o permission) */ }
 
 try {
+  const tabBaseUrls = new Map();
   if (chrome.tabs && chrome.tabs.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
       forgetTab(tabId);
       tabNavSeq.delete(tabId);
+      tabBaseUrls.delete(tabId);
     });
   }
-  // New navigation (same tab, new video): drop the previous video's URLs so
-  // itag-swaps and menus can never graft stale streams. SPA history swaps
-  // (Facebook reels, YouTube shorts) fire onUpdated with a new url but no
-  // "loading" status — clear on any url change too, so the next reel can't
-  // offer the previous reel's fbcdn link.
+  // New navigation or reload (F5): drop stale signed media URLs, while
+  // ignoring pure #hash anchor jumps (e.g. #t=120, #comments).
   if (chrome.tabs && chrome.tabs.onUpdated) {
-    chrome.tabs.onUpdated.addListener((tabId, info) => {
-      if ((info.status === "loading" && info.url !== undefined) || info.url !== undefined) {
-        forgetTab(tabId, info.url);
+    chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+      if (info.status === "loading") {
+        const curUrl = info.url || (tab && tab.url);
+        if (curUrl) tabBaseUrls.set(tabId, curUrl.split("#")[0]);
+        forgetTab(tabId, curUrl);
+        return;
+      }
+      if (info.url !== undefined) {
+        const nextBase = info.url.split("#")[0];
+        const prevBase = tabBaseUrls.get(tabId);
+        tabBaseUrls.set(tabId, nextBase);
+        if (prevBase !== nextBase) {
+          forgetTab(tabId, info.url);
+        }
       }
     });
   }
@@ -959,7 +1009,7 @@ async function refreshOpenTabs() {
       if (t.id === undefined) continue;
       try {
         await api.scripting.executeScript({
-          target: { tabId: t.id },
+          target: { tabId: t.id, allFrames: true },
           files: ["rank.js", "content.js"],
         });
         // Page reader: catches what the open tab loads from now on.
@@ -1051,7 +1101,7 @@ async function sendAllLinks(tab, selectionOnly) {
   if (!links.length) return;
   try {
     // The page's own cookies only: the app applies them to same-host links.
-    const cookie = await cookiesFor(tab.url);
+    const cookie = await cookiesFor(tab.url, tab.id, tab.cookieStoreId);
     const res = await hostSend({
       type: "links", pageUrl: tab.url, title: tab.title || "", cookie, links,
     });
@@ -1138,7 +1188,7 @@ async function performBrowserCapture(item, state) {
   // Honor the size filter here too (sniffer-only before): tiny files stay
   // in the browser. Unknown sizes (0/undefined) still capture.
   const minB = Math.max(0, (parseInt(cfg.minSizeKB, 10) || 0)) * 1024;
-  const known = item.fileSize || item.totalBytes || 0;
+  const known = item.fileSize > 0 ? item.fileSize : (item.totalBytes > 0 ? item.totalBytes : 0);
   if (minB > 0 && known > 0 && known < minB) return;
   markSeen(url, item.filename);
   // IDM's way: PAUSE the browser's download while the app is asked, so a
@@ -1209,11 +1259,19 @@ try {
 } catch (e) { /* unsupported API; normal direct-link capture still works */ }
 
 const browserCaptures = new Map();
-function captureBrowserDownload(item) {
+function captureBrowserDownload(item, fromCreated) {
   const previous = browserCaptures.get(item.id);
   if (previous) {
     const hadName = !!previous.item.filename;
     Object.assign(previous.item, item);
+    if (previous.deferTimer) {
+      clearTimeout(previous.deferTimer);
+      previous.deferTimer = null;
+      previous.promise = performBrowserCapture(previous.item, previous).catch(e => {
+        console.error("[cx-downloader] capture failed", e);
+      });
+      return previous.promise;
+    }
     if (!hadName && item.filename && previous.skippedNoName) {
       previous.skippedNoName = false;
       previous.promise = performBrowserCapture(previous.item, previous).catch(e => {
@@ -1222,15 +1280,30 @@ function captureBrowserDownload(item) {
     }
     return previous.promise;
   }
-  const state = { item: { ...item }, skippedNoName: false, promise: null };
+  const state = { item: { ...item }, skippedNoName: false, promise: null, deferTimer: null };
+  browserCaptures.set(item.id, state);
+  if (browserCaptures.size > 200) browserCaptures.delete(browserCaptures.keys().next().value);
+  // On Chromium, onCreated fires before onDeterminingFilename with filename === "".
+  // Wait briefly (250ms max) for onDeterminingFilename so Content-Disposition filenames
+  // and resolved sizes are preserved before handing off to the desktop app.
+  if (fromCreated && !item.filename && chrome.downloads && chrome.downloads.onDeterminingFilename
+      && typeof setTimeout === "function") {
+    state.promise = new Promise((resolve) => {
+      state.deferTimer = setTimeout(() => {
+        state.deferTimer = null;
+        performBrowserCapture(state.item, state)
+          .catch(e => { console.error("[cx-downloader] capture failed", e); })
+          .finally(resolve);
+      }, 250);
+    });
+    return state.promise;
+  }
   state.promise = performBrowserCapture(state.item, state).catch(e => {
     console.error("[cx-downloader] capture failed", e);
   });
-  browserCaptures.set(item.id, state);
-  if (browserCaptures.size > 200) browserCaptures.delete(browserCaptures.keys().next().value);
   return state.promise;
 }
-chrome.downloads.onCreated.addListener(item => { void captureBrowserDownload(item); });
+chrome.downloads.onCreated.addListener(item => { void captureBrowserDownload(item, true); });
 if (chrome.downloads.onDeterminingFilename) {
   chrome.downloads.onDeterminingFilename.addListener((item,suggest) => {
     // Our own "Download in browser" files: while any extension listens here,
@@ -1311,6 +1384,38 @@ const bdlNames = new Map(); // download URL -> relative path to save it under
 let bdlSeq = 0;
 const BDL_HISTORY_MAX = 50;
 
+// Persist active browser-download jobs & filenames in storage.session so MV3
+// service-worker suspension (>30s downloads) never loses completion tracking or Blobs.
+let bdlRestored = false;
+async function ensureBdlRestored() {
+  if (bdlRestored) return;
+  bdlRestored = true;
+  try {
+    if (!api.storage || !api.storage.session) return;
+    const data = await api.storage.session.get({ bdlJobs: [], bdlNames: [] });
+    if (Array.isArray(data.bdlJobs)) {
+      for (const j of data.bdlJobs) {
+        if (j && j.id && !bdlJobs.has(j.id)) bdlJobs.set(j.id, j);
+      }
+    }
+    if (Array.isArray(data.bdlNames)) {
+      for (const [u, p] of data.bdlNames) {
+        if (u && p && !bdlNames.has(u)) bdlNames.set(u, p);
+      }
+    }
+  } catch (e) {}
+}
+function persistBdlState() {
+  try {
+    if (!api.storage || !api.storage.session) return;
+    api.storage.session.set({
+      bdlJobs: [...bdlJobs.values()],
+      bdlNames: [...bdlNames.entries()].slice(-50),
+    }).catch(() => {});
+  } catch (e) {}
+}
+ensureBdlRestored();
+
 // The app's category folders (model::category_of), inside the browser's
 // Downloads folder - the browser cannot save anywhere else - so a file
 // saved in the browser lands where the app would put it by default.
@@ -1356,6 +1461,7 @@ async function bdlFinish(j, state, extra) {
   hist.unshift(bdlPublic(j));
   await api.storage.local.set({ bdlHistory: hist.slice(0, BDL_HISTORY_MAX) });
   bdlJobs.delete(j.id);
+  persistBdlState();
 }
 async function ensureOffscreen() {
   if (!chrome.offscreen) return false;
@@ -1383,11 +1489,12 @@ async function bdlSaveBlob(j, blobUrl, ext, note, bytes) {
   if (note) j.note = note;
   try {
     j.downloadId = await bdlDownload(blobUrl, name);
+    persistBdlState();
     // In case a small blob completed synchronously before downloadId was stored:
     try {
       const [d] = await api.downloads.search({ id: j.downloadId });
       if (d && d.state === "complete" && bdlJobs.has(j.id)) {
-        const size = d.fileSize || d.totalBytes || j.size;
+        const size = d.fileSize > 0 ? d.fileSize : (d.totalBytes > 0 ? d.totalBytes : j.size);
         const path = d.filename || "";
         await bdlRelease(j);
         await bdlFinish(j, "done", { size, phase: "Done", path });
@@ -1429,6 +1536,7 @@ async function startBrowserDownload(msg) {
     startedAt: Date.now(), page: msg.pageUrl || "", size: 0, src: url,
   };
   bdlJobs.set(id, j);
+  persistBdlState();
   if (kind === "file") {
     // The browser's own downloader: resumable, in its download list. Marked
     // seen so automatic capture does not hand it to the app instead.
@@ -1436,6 +1544,7 @@ async function startBrowserDownload(msg) {
     try {
       j.downloadId = await bdlDownload(url, j.filename);
       j.phase = "Downloading";
+      persistBdlState();
       return { ok: true, id };
     } catch (e) {
       await bdlFinish(j, "failed", { error: String((e && e.message) || e) });
@@ -1474,6 +1583,7 @@ async function bdlRefresh() {
 }
 try {
   chrome.downloads.onChanged.addListener(async (delta) => {
+    await ensureBdlRestored();
     const j = [...bdlJobs.values()].find((x) => x.downloadId === delta.id);
     if (!j || !delta.state) return;
     if (delta.state.current === "complete") {
@@ -1481,7 +1591,7 @@ try {
       let path = "";
       try {
         const [d] = await api.downloads.search({ id: delta.id });
-        if (d) { size = d.fileSize || d.totalBytes || size; path = d.filename || ""; }
+        if (d) { size = d.fileSize > 0 ? d.fileSize : (d.totalBytes > 0 ? d.totalBytes : size); path = d.filename || ""; }
       } catch (e) {}
       await bdlRelease(j);
       await bdlFinish(j, "done", { size, phase: "Done", path });
@@ -1506,12 +1616,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   // The offscreen runner reports here (fire-and-forget, no reply needed).
   if (msg && msg.from === "offscreen" && sender && sender.id === chrome.runtime.id) {
-    const j = bdlJobs.get(msg.id);
-    if (j) {
-      if (msg.type === "bdl-progress") Object.assign(j, msg.progress || {});
-      else if (msg.type === "bdl-ready") bdlSaveBlob(j, msg.blobUrl, msg.ext, msg.note, msg.bytes);
-      else if (msg.type === "bdl-failed") bdlFinish(j, msg.error === "cancelled" ? "cancelled" : "failed", { error: msg.error });
-    }
+    ensureBdlRestored().then(() => {
+      const j = bdlJobs.get(msg.id);
+      if (j) {
+        if (msg.type === "bdl-progress") Object.assign(j, msg.progress || {});
+        else if (msg.type === "bdl-ready") bdlSaveBlob(j, msg.blobUrl, msg.ext, msg.note, msg.bytes);
+        else if (msg.type === "bdl-failed") bdlFinish(j, msg.error === "cancelled" ? "cancelled" : "failed", { error: msg.error });
+      }
+    });
     return false;
   }
   if (msg && msg.target === "offscreen") return false;
@@ -1538,7 +1650,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (sender && sender.tab && sender.tab.id !== undefined &&
               chrome.scripting && chrome.scripting.executeScript) {
             await api.scripting.executeScript({
-              target: { tabId: sender.tab.id },
+              target: { tabId: sender.tab.id, allFrames: true },
               files: ["rank.js", "content.js"],
             });
             return {
@@ -1560,6 +1672,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const ok = await sendToHost(msg.url, msg.filename, {
           pageUrl,
           referer: msg.referer || pageUrl,
+          tabId: sender && sender.tab ? sender.tab.id : undefined,
+          cookieStoreId: sender && sender.tab ? sender.tab.cookieStoreId : undefined,
           mime: msg.mime || null,
           size: msg.size || null,
           pairUrl: msg.pairUrl || null,
@@ -1569,7 +1683,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           audioExpected: !!msg.audioExpected,
           visitorData: msg.visitorData || null,
         });
-        hostOk = ok;
+        hostOk = ok || lastHostReached;
         setBadge();
         if (ok) return { ok: true };
         return {

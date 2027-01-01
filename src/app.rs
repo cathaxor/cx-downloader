@@ -3617,9 +3617,9 @@ impl CraftApp {
 
     /// Leftover chunk files for a destination (single + segmented parts).
     fn part_files(dest: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let mut out = vec![dest.with_extension("dcpart")];
+        let mut out = vec![crate::engine::sidecar(dest, "dcpart"), crate::engine::sidecar(dest, "dcmeta")];
         for i in 0..16 {
-            out.push(dest.with_extension(format!("dcpart{i}")));
+            out.push(crate::engine::sidecar(dest, &format!("dcpart{i}")));
         }
         out.extend(crate::engine::partial_paths(dest));
         out
@@ -3645,7 +3645,8 @@ impl CraftApp {
             d.status = Status::Queued;
         }
         self.save_queue();
-        self.start(id);
+        self.queue_running = true;
+        self.start_or_queue(id);
     }
 
     /// Re-queue every failed item and pump the queue. Real action behind
@@ -4488,6 +4489,9 @@ impl CraftApp {
         to_remove.push(dest);
         Self::cleanup_files_bg(to_remove);
         self.push_log(format!("Cancelled download #{id}: {name}"));
+        if self.queue_running {
+            self.fill_next();
+        }
     }
 
     fn remove_file(&mut self, id: u64) {
@@ -6631,6 +6635,9 @@ impl CraftApp {
         self.downloads.retain(|d| d.id != id);
         self.push_log(format!("Removed #{id}"));
         self.save_queue();
+        if self.queue_running {
+            self.fill_next();
+        }
     }
 
     /// Files dropped on the window: `.url` shortcuts and text lists. One link
@@ -7951,19 +7958,34 @@ fn ensure_native_host(browser: &str) -> Result<bool, String> {
     let exe_s = exe.to_string_lossy().into_owned();
     let manifest_path = base.join(format!("{browser}.json"));
     let manifest_s = manifest_path.to_string_lossy().into_owned();
-    // Fresh = manifest exists and its launcher targets this exact binary.
+    // Fresh = manifest exists, its launcher targets this exact binary, and for Chromium
+    // browsers all current expected extension origins (including any updated .crx ID) are present.
+    let expected_origins = if browser != "firefox" {
+        crate::browser_ext::chromium_allowed_origins(exe.parent())
+    } else {
+        Vec::new()
+    };
     let fresh = std::fs::read_to_string(&manifest_path)
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| {
-            v.get("path")
+        .map(|v| {
+            let bat_ok = v
+                .get("path")
                 .and_then(|p| p.as_str())
-                .map(|s| s.to_string())
-        })
-        .map(|bat| {
-            std::fs::read_to_string(&bat)
-                .map(|c| c.contains(exe_s.as_str()))
-                .unwrap_or(false)
+                .and_then(|bat| std::fs::read_to_string(bat).ok())
+                .is_some_and(|c| c.contains(exe_s.as_str()));
+            let origins_ok = if expected_origins.is_empty() {
+                true
+            } else {
+                v.get("allowed_origins")
+                    .and_then(|a| a.as_array())
+                    .is_some_and(|arr| {
+                        expected_origins
+                            .iter()
+                            .all(|want| arr.iter().any(|x| x.as_str() == Some(want.as_str())))
+                    })
+            };
+            bat_ok && origins_ok
         })
         .unwrap_or(false);
     let key = native_host_key(browser);
@@ -8193,6 +8215,7 @@ fn clipboard_watch(tx: std::sync::mpsc::Sender<String>) {
         if t != last && is_download_url(&t) {
             last = t.clone();
             let _ = tx.send(t);
+            crate::tray::nudge_paint();
         }
     }
 }
@@ -8284,21 +8307,6 @@ impl eframe::App for CraftApp {
                 crate::tray::show();
             }
         }
-        // One-shot working-set trim 4 seconds after launch: flushes untouched
-        // DXGI adapter-enumeration pages (e.g. idle discrete GPU driver DLLs)
-        // out of RAM immediately while keeping the active window responsive.
-        {
-            static STARTUP_AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-            static STARTUP_TRIMMED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            let t0 = STARTUP_AT.get_or_init(Instant::now);
-            if !STARTUP_TRIMMED.load(std::sync::atomic::Ordering::Relaxed)
-                && t0.elapsed() >= std::time::Duration::from_secs(4)
-                && !STARTUP_TRIMMED.swap(true, std::sync::atomic::Ordering::SeqCst)
-            {
-                crate::tray::trim_memory();
-            }
-        }
         // Manual pointer routing: snapshot input, then match layout rects
         // recorded below (process_hits runs after all layout, topmost first).
         self.man.begin(ctx);
@@ -8381,7 +8389,13 @@ impl eframe::App for CraftApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
+        let has_queued = self.queue_running
+            && self
+                .downloads
+                .iter()
+                .any(|d| matches!(d.status, Status::Queued));
         let is_idle = self.tasks.is_empty()
+            && !has_queued
             && !self.helper_busy
             && self.selfupd_rx.is_none()
             && !self.update_busy

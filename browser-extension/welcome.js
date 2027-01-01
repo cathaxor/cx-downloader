@@ -24,7 +24,16 @@
     else if (st && st.hostOk) set("live", "warn", "Basic connection", "Update the app for the live connection (settings sync, notifications, fallbacks).");
     else set("live", "", "Live connection", "Starts when the app is connected.");
     let incognito = false;
-    try { incognito = await api.extension.isAllowedIncognitoAccess(); } catch (e) {}
+    try {
+      if (api.extension && typeof api.extension.isAllowedIncognitoAccess === "function") {
+        incognito = await new Promise((res) => {
+          try {
+            const p = api.extension.isAllowedIncognitoAccess((v) => res(!!v));
+            if (p && typeof p.then === "function") p.then((v) => res(!!v), () => res(false));
+          } catch (e) { res(false); }
+        });
+      }
+    } catch (e) {}
     if (incognito) set("inc", "ok", "Private windows", "The extension also works in private windows.");
     else set("inc", "warn", "Private windows", "Off. To use it there too, open the extension's details and allow it in private/incognito windows.");
   }

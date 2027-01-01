@@ -8,8 +8,8 @@
   // rejects messages from any other version with a "reload this tab"
   // error, so a stale script can never fail mysteriously.
   const EXT_VER = (() => {
-    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.4.2"; }
-    catch (e) { return "1.4.2"; }
+    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.4.5"; }
+    catch (e) { return "1.4.5"; }
   })();
   // Promise-style calls (the `await api.*` one below) go through this handle
   // so one file serves both engines: Firefox exposes the promise-returning
@@ -2021,7 +2021,8 @@
       });
     } catch (e) {}
   }
-  updateAppConnected();
+  // Note: updateAppConnected() is invoked lazily when opening a video panel
+  // (avoiding native-host ping storms across every webpage & ad iframe).
   // Click-away / Escape closes any open panel. One listener per page (a
   // per-rebuild listener leaked and stale closures fought the new panel);
   // panels stop their own clicks from reaching the document.
@@ -3065,7 +3066,10 @@
           const direct = mediaUrlOf(v);
           if (direct) {
             const base = mediaBase(direct);
-            const ext = /\.mp3|\.m4a|\.wav|\.ogg/i.test(direct) ? "" : ".mp4";
+            const hasExt = /\.(?:mp4|webm|mkv|mov|ogv|avi|m4v|flv|mp3|m4a|wav|ogg|opus|flac)(?:\?|#|$)/i.test(base)
+              || /\.(?:mp4|webm|mkv|mov|ogv|avi|m4v|flv|mp3|m4a|wav|ogg|opus|flac)(?:\?|#|$)/i.test(direct);
+            const vtype = String((v.getAttribute && v.getAttribute("type")) || "").toLowerCase();
+            const ext = hasExt ? "" : (vtype.includes("webm") ? ".webm" : vtype.includes("ogg") ? ".ogv" : ".mp4");
             let vdur = null;
             try {
               const d = Math.round(v.duration);
@@ -3598,10 +3602,11 @@
     if (!autoCaptureOn || !alive() || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
     const a = ev.target && ev.target.closest && ev.target.closest("a[href]");
     if (!a) return;
-    if (bypassDownloadLinks.has(a)) { bypassDownloadLinks.delete(a); return; }
     if (!DCRank.directDownloadLink(a.href,a.hasAttribute("download"))) return;
     ev.preventDefault(); ev.stopImmediatePropagation();
-    const fallback = () => { bypassDownloadLinks.add(a); a.click(); };
+    // Synthetic a.click() has ev.isTrusted === false, so it passes through above cleanly
+    // without poisoning subsequent genuine user clicks on the same link.
+    const fallback = () => { a.click(); };
     try {
       chrome.runtime.sendMessage({type:"captureLink",url:a.href,
         filename:a.getAttribute("download") || null,pageUrl:location.href}, res => {

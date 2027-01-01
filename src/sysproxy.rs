@@ -149,6 +149,38 @@ pub fn normalize_proxy_url(raw: &str) -> Option<String> {
         .map(|_| with_scheme.trim_end_matches('/').to_string())
 }
 
+fn pct_encode_userinfo(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
+        if unreserved {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn pct_decode(s: &str) -> String {
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(hi), Some(lo)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Split a proxy URL into `(protocol, host, port, username, password)` for IDM-style Settings fields.
 pub fn parse_proxy_parts(raw: &str) -> (String, String, String, String, String) {
     let Some(norm) = normalize_proxy_url(raw) else {
@@ -166,8 +198,8 @@ pub fn parse_proxy_parts(raw: &str) -> (String, String, String, String, String) 
     .to_string();
     let host = u.host_str().unwrap_or("").trim_matches(|c| c == '[' || c == ']').to_string();
     let port = u.port().map(|p| p.to_string()).unwrap_or_default();
-    let user = u.username().to_string();
-    let pass = u.password().unwrap_or("").to_string();
+    let user = pct_decode(u.username());
+    let pass = pct_decode(u.password().unwrap_or(""));
     (proto, host, port, user, pass)
 }
 
@@ -195,10 +227,12 @@ pub fn compose_proxy_url(proto: &str, host: &str, port: &str, user: &str, pass: 
         format!("{host_part}:{port_trim}")
     };
     let auth = if !user.trim().is_empty() {
+        let eu = pct_encode_userinfo(user.trim());
         if pass.is_empty() {
-            format!("{}@", user.trim())
+            format!("{eu}@")
         } else {
-            format!("{}:{}@", user.trim(), pass)
+            let ep = pct_encode_userinfo(pass);
+            format!("{eu}:{ep}@")
         }
     } else {
         String::new()
@@ -299,7 +333,8 @@ fn probe_socks5_port(port: u16, allow_auth: bool) -> bool {
     resp[0] == 0x05 && (resp[1] == 0x00 || (allow_auth && resp[1] == 0x02))
 }
 
-/// Probe a localhost port to see if it answers as an HTTP proxy (returns HTTP/1.x status).
+/// Probe a localhost port to see if it answers as an HTTP proxy (returns HTTP/1.x proxy status,
+/// rejecting 405 Method Not Allowed from ordinary local web/dev servers).
 fn probe_http_proxy_port(port: u16) -> bool {
     use std::io::{Read, Write};
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -308,17 +343,34 @@ fn probe_http_proxy_port(port: u16) -> bool {
     };
     let _ = s.set_read_timeout(Some(Duration::from_millis(140)));
     let _ = s.set_write_timeout(Some(Duration::from_millis(120)));
-    // Send a minimal non-routed CONNECT to an invalid local target or OPTIONS *:
-    // Real HTTP proxies (Clash, v2rayN, Privoxy, Squid, Fiddler) reply with `HTTP/1.`
-    // immediately (400/403/405/407/502).
     if s.write_all(b"CONNECT 0.0.0.0:0 HTTP/1.1\r\nHost: 0.0.0.0:0\r\n\r\n").is_err() {
         return false;
     }
-    let mut buf = [0u8; 16];
+    let mut buf = [0u8; 256];
     let Ok(n) = s.read(&mut buf) else {
         return false;
     };
-    n >= 7 && buf[..7].eq_ignore_ascii_case(b"HTTP/1.")
+    if n < 12 || !buf[..7].eq_ignore_ascii_case(b"HTTP/1.") {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let status_code = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or("");
+    // Ordinary web/dev servers reply 405 (Method Not Allowed) or 501 (Not Implemented)
+    // to CONNECT. Real HTTP proxies reply 407 (Proxy Auth Required), 400/403/502/503,
+    // or include Proxy-Authenticate / Proxy-Agent / Via headers.
+    if status_code == "405" || status_code == "501" || status_code == "404" {
+        return false;
+    }
+    let lower = head.to_ascii_lowercase();
+    status_code == "407"
+        || lower.contains("proxy-authenticate:")
+        || lower.contains("proxy-agent:")
+        || lower.contains("via:")
+        || matches!(status_code, "400" | "403" | "502" | "503")
 }
 
 /// Well-known local SOCKS5 / Mixed / HTTP proxy ports used by popular VPN & tunnel clients.
@@ -385,51 +437,52 @@ pub fn detect_local_tunnels() -> Vec<LocalTunnel> {
 }
 
 /// Cached auto-detected local no-auth SOCKS5 tunnel (strict RFC 1928 handshake `[0x05, 0x00]`).
-/// Only probes when `auto_detect_local_tunnel` is enabled and no Windows System Proxy is active.
+/// Refreshes asynchronously on a background thread so Tokio worker threads are never blocked.
 pub fn auto_local_socks5_tunnel() -> Option<LocalTunnel> {
-    static CACHE: OnceLock<Mutex<(Instant, Option<LocalTunnel>)>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| {
-        Mutex::new((
-            Instant::now()
-                .checked_sub(Duration::from_secs(60))
-                .unwrap_or_else(Instant::now),
-            None,
-        ))
-    });
-    if let Ok(mut g) = cache.lock() {
-        if g.0.elapsed().as_secs() < LOCAL_TUNNEL_TTL_SECS {
-            return g.1.clone();
+    use std::sync::atomic::AtomicBool;
+    static CACHE: OnceLock<Mutex<(Option<Instant>, Option<LocalTunnel>)>> = OnceLock::new();
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+    let cache = CACHE.get_or_init(|| Mutex::new((None, None)));
+
+    let (need_refresh, cached) = match cache.lock() {
+        Ok(g) => {
+            let expired = g
+                .0
+                .map(|t| t.elapsed().as_secs() >= LOCAL_TUNNEL_TTL_SECS)
+                .unwrap_or(true);
+            (expired, g.1.clone())
         }
-        // Probe known SOCKS5 ports in parallel; closed localhost ports reject in <1ms on Windows.
-        let handles: Vec<_> = KNOWN_SOCKS5_PORTS
-            .iter()
-            .map(|&(name, port)| {
-                std::thread::spawn(move || {
-                    if probe_socks5_port(port, false) {
-                        Some(LocalTunnel {
-                            name,
-                            protocol: "SOCKS5",
-                            addr: format!("127.0.0.1:{port}"),
-                            url: format!("socks5h://127.0.0.1:{port}"),
-                        })
-                    } else {
-                        None
-                    }
-                })
-            })
-            .collect();
-        let mut best = None;
-        for h in handles {
-            if let Ok(Some(t)) = h.join() {
-                if best.is_none() {
-                    best = Some(t);
+        Err(_) => return None,
+    };
+
+    if need_refresh && !REFRESHING.swap(true, Ordering::SeqCst) {
+        let in_tokio = tokio::runtime::Handle::try_current().is_ok();
+        let probe_fn = move || {
+            let mut best = None;
+            for &(name, port) in KNOWN_SOCKS5_PORTS {
+                if probe_socks5_port(port, false) {
+                    best = Some(LocalTunnel {
+                        name,
+                        protocol: "SOCKS5",
+                        addr: format!("127.0.0.1:{port}"),
+                        url: format!("socks5h://127.0.0.1:{port}"),
+                    });
+                    break;
                 }
             }
+            if let Ok(mut g) = cache.lock() {
+                *g = (Some(Instant::now()), best);
+            }
+            REFRESHING.store(false, Ordering::SeqCst);
+        };
+        if in_tokio {
+            std::thread::spawn(probe_fn);
+        } else {
+            probe_fn();
+            return cache.lock().ok().and_then(|g| g.1.clone());
         }
-        *g = (Instant::now(), best.clone());
-        return best;
     }
-    None
+    cached
 }
 
 /// Classify whether a network adapter looks like a VPN / TUN / TAP / PPP tunnel interface.
@@ -517,7 +570,10 @@ pub fn active_vpn_adapter() -> Option<NetworkAdapter> {
     detect_network_adapters().into_iter().find(|a| a.is_vpn)
 }
 
-/// True when any system proxy (Windows fixed proxy, PAC/WPAD, or env proxy) is active right now.
+/// True when any concrete proxy (Windows fixed proxy, explicit PAC URL, env proxy,
+/// or active local SOCKS5 tunnel) is configured. Note: Windows' stock default
+/// `fAutoDetect == true` (WPAD) does NOT count as an active proxy unless WPAD actually
+/// resolved a proxy, so adapter binding and `pinned_client` work properly on stock Windows.
 pub fn auto_configured() -> bool {
     let prefs = current_prefs();
     if prefs.mode == ProxyMode::Direct {
@@ -528,7 +584,6 @@ pub fn auto_configured() -> bool {
     }
     let cfg = current_sys_config();
     if cfg.fixed_proxy.is_some()
-        || cfg.auto_detect
         || cfg.pac_url.is_some()
         || env_proxy_any().is_some()
     {
@@ -729,8 +784,33 @@ fn system_proxy_for_host(url: &str, host: &str) -> Option<String> {
         let cache = PAC_CACHE.get_or_init(Default::default);
         if let Some((at, v)) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
             if at.elapsed().as_secs() < PAC_CACHE_SECS {
-                return v;
+                if v.is_some() {
+                    return v;
+                }
+                return env_proxy_for(url, host);
             }
+        }
+        // When only stock Windows `fAutoDetect` (WPAD) is set without an explicit PAC URL
+        // and we are inside a Tokio async worker thread, probe WPAD on a background thread
+        // so we never stall async workers for 2.5s on networks without WPAD.
+        let in_tokio = tokio::runtime::Handle::try_current().is_ok();
+        if cfg.pac_url.is_none() && in_tokio {
+            let url_owned = url.to_string();
+            let key_owned = key.clone();
+            if let Ok(mut c) = cache.lock() {
+                if c.len() > 256 {
+                    c.clear();
+                }
+                c.insert(key_owned.clone(), (Instant::now(), None));
+            }
+            std::thread::spawn(move || {
+                let resolved = imp::resolve_pac(&url_owned, true, None)
+                    .and_then(|list| pick(&list, &url_owned));
+                if let Ok(mut c) = cache.lock() {
+                    c.insert(key_owned, (Instant::now(), resolved));
+                }
+            });
+            return env_proxy_for(url, host);
         }
         let v = imp::resolve_pac(url, cfg.auto_detect, cfg.pac_url.as_deref())
             .and_then(|list| pick(&list, url));
@@ -801,54 +881,90 @@ pub async fn connect_tcp_through_proxy(
     timeout_secs: u64,
     explicit_proxy: &str,
 ) -> Result<tokio::net::TcpStream> {
-    let probe_url = format!("https://{target_host}:{target_port}/");
+    let clean_host = target_host.trim().trim_matches(|c| c == '[' || c == ']');
+    let host_for_url = if clean_host.contains(':') {
+        format!("[{clean_host}]")
+    } else {
+        clean_host.to_string()
+    };
+    let probe_url = format!("https://{host_for_url}:{target_port}/");
     let timeout = Duration::from_secs(timeout_secs.max(5));
 
     if let Some(proxy_str) = resolve_proxy_for(&probe_url, explicit_proxy) {
-        if let Ok(pu) = reqwest::Url::parse(&proxy_str) {
-            let phost = pu.host_str().unwrap_or("127.0.0.1");
-            let pport = pu.port_or_known_default().unwrap_or(1080);
-            let scheme = pu.scheme().to_ascii_lowercase();
-            let mut stream = tokio::time::timeout(
+        let pu = reqwest::Url::parse(&proxy_str)
+            .map_err(|e| anyhow!("Invalid resolved proxy URL: {e}"))?;
+        let phost = pu
+            .host_str()
+            .unwrap_or("127.0.0.1")
+            .trim_matches(|c| c == '[' || c == ']');
+        let pport = pu.port_or_known_default().unwrap_or(1080);
+        let scheme = pu.scheme().to_ascii_lowercase();
+        let user = pct_decode(pu.username());
+        let pass = pct_decode(pu.password().unwrap_or(""));
+
+        let mut stream = tokio::time::timeout(
+            timeout,
+            tokio::net::TcpStream::connect((phost, pport)),
+        )
+        .await
+        .map_err(|_| anyhow!("Proxy connect timed out ({phost}:{pport})"))?
+        .map_err(|e| anyhow!("Proxy connect failed ({phost}:{pport}): {e}"))?;
+        let _ = stream.set_nodelay(true);
+
+        if scheme.starts_with("socks5") {
+            tokio::time::timeout(
                 timeout,
-                tokio::net::TcpStream::connect((phost, pport)),
+                socks5_handshake(&mut stream, clean_host, target_port, &user, &pass),
             )
             .await
-            .map_err(|_| anyhow!("Proxy connect timed out ({phost}:{pport})"))?
-            .map_err(|e| anyhow!("Proxy connect failed ({phost}:{pport}): {e}"))?;
-            let _ = stream.set_nodelay(true);
-
-            if scheme.starts_with("socks5") {
-                socks5_handshake(
-                    &mut stream,
-                    target_host,
-                    target_port,
-                    pu.username(),
-                    pu.password().unwrap_or(""),
-                )
-                .await?;
-                return Ok(stream);
-            } else if scheme == "http" || scheme == "https" {
-                http_connect_handshake(
-                    &mut stream,
-                    target_host,
-                    target_port,
-                    pu.username(),
-                    pu.password().unwrap_or(""),
-                )
-                .await?;
-                return Ok(stream);
-            }
+            .map_err(|_| anyhow!("SOCKS5 handshake timed out ({phost}:{pport})"))??;
+            return Ok(stream);
+        } else if scheme == "http" {
+            tokio::time::timeout(
+                timeout,
+                http_connect_handshake(&mut stream, clean_host, target_port, &user, &pass),
+            )
+            .await
+            .map_err(|_| anyhow!("HTTP CONNECT handshake timed out ({phost}:{pport})"))??;
+            return Ok(stream);
+        } else {
+            return Err(anyhow!(
+                "Raw TCP tunneling over {scheme}:// proxy is not supported (switch to SOCKS5 or HTTP proxy to prevent IP leaks)"
+            ));
         }
     }
 
-    let stream = tokio::time::timeout(
-        timeout,
-        tokio::net::TcpStream::connect((target_host, target_port)),
-    )
-    .await
-    .map_err(|_| anyhow!("Connect timed out ({target_host}:{target_port})"))?
-    .map_err(|e| anyhow!("Connect failed ({target_host}:{target_port}): {e}"))?;
+    let stream = if let Some(local_ip) = bind_local_ip() {
+        let addrs: Vec<SocketAddr> = tokio::time::timeout(
+            timeout,
+            tokio::net::lookup_host((clean_host, target_port)),
+        )
+        .await
+        .map_err(|_| anyhow!("DNS lookup timed out ({clean_host}:{target_port})"))?
+        .map_err(|e| anyhow!("DNS lookup failed ({clean_host}:{target_port}): {e}"))?
+        .collect();
+        let matching = addrs
+            .into_iter()
+            .find(|a| a.is_ipv4() == local_ip.is_ipv4())
+            .ok_or_else(|| anyhow!("No matching address family for bound interface {local_ip}"))?;
+        let sock = match local_ip {
+            IpAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+            IpAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+        };
+        sock.bind(SocketAddr::new(local_ip, 0))?;
+        tokio::time::timeout(timeout, sock.connect(matching))
+            .await
+            .map_err(|_| anyhow!("Connect timed out ({clean_host}:{target_port})"))?
+            .map_err(|e| anyhow!("Connect failed ({clean_host}:{target_port}): {e}"))?
+    } else {
+        tokio::time::timeout(
+            timeout,
+            tokio::net::TcpStream::connect((clean_host, target_port)),
+        )
+        .await
+        .map_err(|_| anyhow!("Connect timed out ({clean_host}:{target_port})"))?
+        .map_err(|e| anyhow!("Connect failed ({clean_host}:{target_port}): {e}"))?
+    };
     let _ = stream.set_nodelay(true);
     Ok(stream)
 }
@@ -897,16 +1013,17 @@ async fn socks5_handshake(
     }
 
     // CONNECT command (0x01) with IPv4 / IPv6 / Domain name (remote DNS)
+    let clean_host = host.trim().trim_matches(|c| c == '[' || c == ']');
     let mut req = Vec::with_capacity(64);
     req.extend_from_slice(&[0x05, 0x01, 0x00]);
-    if let Ok(ip4) = host.parse::<Ipv4Addr>() {
+    if let Ok(ip4) = clean_host.parse::<Ipv4Addr>() {
         req.push(0x01);
         req.extend_from_slice(&ip4.octets());
-    } else if let Ok(ip6) = host.parse::<std::net::Ipv6Addr>() {
+    } else if let Ok(ip6) = clean_host.parse::<std::net::Ipv6Addr>() {
         req.push(0x04);
         req.extend_from_slice(&ip6.octets());
     } else {
-        let hb = host.as_bytes();
+        let hb = clean_host.as_bytes();
         if hb.len() > 255 {
             return Err(anyhow!("Hostname too long for SOCKS5"));
         }
@@ -950,7 +1067,13 @@ async fn http_connect_handshake(
     pass: &str,
 ) -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
+    let clean_host = host.trim().trim_matches(|c| c == '[' || c == ']');
+    let authority = if clean_host.contains(':') {
+        format!("[{clean_host}]:{port}")
+    } else {
+        format!("{clean_host}:{port}")
+    };
+    let mut req = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
     if !user.is_empty() {
         let raw = format!("{user}:{pass}");
         let b64 = b64_encode(raw.as_bytes());
@@ -960,6 +1083,7 @@ async fn http_connect_handshake(
     stream.write_all(req.as_bytes()).await?;
     let mut buf = Vec::with_capacity(512);
     let mut byte = [0u8; 1];
+    let mut complete = false;
     while buf.len() < 4096 {
         let n = stream.read(&mut byte).await?;
         if n == 0 {
@@ -967,12 +1091,17 @@ async fn http_connect_handshake(
         }
         buf.push(byte[0]);
         if buf.ends_with(b"\r\n\r\n") {
+            complete = true;
             break;
         }
     }
+    if !complete {
+        return Err(anyhow!("HTTP CONNECT response headers exceeded 4 KiB"));
+    }
     let head = String::from_utf8_lossy(&buf);
     let status = head.lines().next().unwrap_or("");
-    if !status.contains(" 200") {
+    let code = status.split_whitespace().nth(1).unwrap_or("");
+    if code != "200" {
         return Err(anyhow!("HTTP CONNECT rejected: {status}"));
     }
     Ok(())
@@ -1005,7 +1134,11 @@ pub fn test_proxy_connection(mode: ProxyMode, explicit_proxy: &str, bind_ip: &st
         let test_url = "https://1.1.1.1/cdn-cgi/trace";
         let resolved_proxy = match mode {
             ProxyMode::Direct => None,
-            ProxyMode::Manual => normalize_proxy_url(explicit_proxy),
+            ProxyMode::Manual => {
+                let p = normalize_proxy_url(explicit_proxy)
+                    .ok_or_else(|| "No valid manual proxy URL configured".to_string())?;
+                Some(p)
+            }
             ProxyMode::System => system_proxy_for_host(test_url, "1.1.1.1"),
             ProxyMode::Auto => normalize_proxy_url(explicit_proxy)
                 .or_else(|| system_proxy_for_host(test_url, "1.1.1.1"))
@@ -1076,7 +1209,8 @@ pub fn host_bypassed(host: &str, bypass_list: &str) -> bool {
     for raw in bypass_list.split([';', ',', ' ']).map(str::trim).filter(|s| !s.is_empty()) {
         let pat = raw.to_ascii_lowercase();
         if pat == "<local>" {
-            if !h.contains('.') {
+            // Only single-label hostnames (no '.' and no ':' IPv6 colons) are local.
+            if !h.contains('.') && !h.contains(':') {
                 return true;
             }
             continue;
@@ -1084,7 +1218,15 @@ pub fn host_bypassed(host: &str, bypass_list: &str) -> bool {
         if pat == "*" {
             return true;
         }
-        let pat = pat.split(':').next().unwrap_or(&pat);
+        // Strip optional :port only for bracketed [ipv6]:port or IPv4/hostname:port
+        // (preserve bare IPv6 patterns like `::1` or `fe80::*`).
+        let pat: &str = if let Some(rest) = pat.strip_prefix('[') {
+            rest.split(']').next().unwrap_or(rest)
+        } else if pat.matches(':').count() == 1 {
+            pat.split(':').next().unwrap_or(&pat)
+        } else {
+            &pat
+        };
         if let Some(suffix) = pat.strip_prefix("*.") {
             if h == suffix || h.ends_with(&format!(".{suffix}")) {
                 return true;
@@ -1155,10 +1297,20 @@ fn pick(list: &str, url: &str) -> Option<String> {
     for raw in list.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let upper = raw.to_ascii_uppercase();
         if upper == "DIRECT" {
+            // Leading DIRECT in a PAC reply ("DIRECT; PROXY backup:8080") means connect direct.
+            if http_fallback.is_none() && socks_fallback.is_none() {
+                return None;
+            }
             continue;
         }
         let item = if let Some(rest) = raw.strip_prefix("PROXY ").or_else(|| raw.strip_prefix("proxy ")) {
             rest.trim()
+        } else if let Some(rest) = raw.strip_prefix("HTTPS ").or_else(|| raw.strip_prefix("https ")) {
+            let addr = rest.trim();
+            if let Some(norm) = normalize_proxy_url(&format!("https://{addr}")) {
+                return Some(norm);
+            }
+            continue;
         } else if let Some(rest) = raw
             .strip_prefix("SOCKS5 ")
             .or_else(|| raw.strip_prefix("SOCKS "))
@@ -1167,6 +1319,17 @@ fn pick(list: &str, url: &str) -> Option<String> {
         {
             let addr = rest.trim();
             if let Some(norm) = normalize_proxy_url(&format!("socks5h://{addr}")) {
+                socks_fallback.get_or_insert(norm);
+            }
+            continue;
+        } else if let Some(rest) = raw
+            .strip_prefix("SOCKS4A ")
+            .or_else(|| raw.strip_prefix("SOCKS4 "))
+            .or_else(|| raw.strip_prefix("socks4a "))
+            .or_else(|| raw.strip_prefix("socks4 "))
+        {
+            let addr = rest.trim();
+            if let Some(norm) = normalize_proxy_url(&format!("socks4a://{addr}")) {
                 socks_fallback.get_or_insert(norm);
             }
             continue;
@@ -1459,14 +1622,22 @@ mod tests {
 
     #[test]
     fn proxy_parts_roundtrip_with_credentials() {
-        let u = compose_proxy_url("socks5h", "127.0.0.1", "10808", "alice", "secret").unwrap();
-        assert_eq!(u, "socks5h://alice:secret@127.0.0.1:10808");
+        let u = compose_proxy_url("socks5h", "127.0.0.1", "10808", "alice", "s@cr:et/1 #2").unwrap();
+        assert_eq!(u, "socks5h://alice:s%40cr%3Aet%2F1%20%232@127.0.0.1:10808");
         let (proto, host, port, user, pass) = parse_proxy_parts(&u);
         assert_eq!(proto, "socks5h");
         assert_eq!(host, "127.0.0.1");
         assert_eq!(port, "10808");
         assert_eq!(user, "alice");
-        assert_eq!(pass, "secret");
+        assert_eq!(pass, "s@cr:et/1 #2");
+    }
+
+    #[test]
+    fn pac_direct_first_and_ipv6_bypass_do_not_leak() {
+        assert_eq!(pick("DIRECT; PROXY backup:8080", "https://x/"), None);
+        assert_eq!(pick("HTTPS secure.proxy:8443", "https://x/").as_deref(), Some("https://secure.proxy:8443"));
+        assert!(!host_bypassed("2606:4700:4700::1111", "<local>"));
+        assert!(host_bypassed("fe80::1", "fe80::*"));
     }
 
     #[test]

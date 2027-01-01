@@ -72,14 +72,32 @@ pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions 
 }
 
 #[cfg(windows)]
+fn has_d3d12_runtime() -> bool {
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+    let wide: Vec<u16> = "d3d12.dll\0".encode_utf16().collect();
+    unsafe {
+        let h = LoadLibraryW(wide.as_ptr());
+        if h.is_null() {
+            false
+        } else {
+            FreeLibrary(h);
+            true
+        }
+    }
+}
+
+#[cfg(windows)]
 fn configure_windows_renderer(opts: &mut eframe::NativeOptions, software_only: bool) {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     use eframe::wgpu;
 
-    // Escape hatch for legacy Windows 7/8 OpenGL-only environments.
+    // Escape hatch for legacy Windows 7/8 OpenGL-only environments, plus automatic
+    // fallback if d3d12.dll is unavailable (e.g. Win 7/8, stripped Server, Wine).
     if std::env::var("CX_RENDERER")
         .ok()
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("opengl") || v.trim().eq_ignore_ascii_case("glow"))
+        || !has_d3d12_runtime()
     {
         opts.renderer = eframe::Renderer::Glow;
         return;

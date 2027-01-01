@@ -21,6 +21,7 @@ def stage_extensions(repo, destination):
     for folder in [chrome, firefox]:
         shutil.copytree(source, folder, ignore=ignore, dirs_exist_ok=True)
     shutil.copy2(source / "manifest-firefox.json", firefox / "manifest.json")
+    (chrome / "manifest-firefox.json").unlink(missing_ok=True)
     (firefox / "manifest-firefox.json").unlink(missing_ok=True)
     for chrome_only in ["offscreen.html", "offscreen.js"]:
         (firefox / chrome_only).unlink(missing_ok=True)

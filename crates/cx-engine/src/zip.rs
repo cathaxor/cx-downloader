@@ -8,6 +8,9 @@
 
 use crate::{Error, RequestFn};
 
+/// Maximum remote central directory size we will buffer into RAM (32 MiB).
+const MAX_DIR_SIZE: u64 = 32 * 1024 * 1024;
+
 /// One file inside a ZIP archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZipEntry {
@@ -20,6 +23,8 @@ pub struct ZipEntry {
     pub method: u16,
     /// Where the entry's local header starts in the archive.
     pub local_offset: u64,
+    /// Expected CRC-32 from the central directory (0 if unset).
+    pub crc32: u32,
 }
 
 impl ZipEntry {
@@ -27,6 +32,52 @@ impl ZipEntry {
     pub fn can_extract(&self) -> bool {
         !self.is_dir && (self.method == 0 || self.method == 8)
     }
+}
+
+fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
+    crc = !crc;
+    for &b in bytes {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Writer enforcing a strict unpacked byte cap (stops ZIP decompression bombs
+/// immediately during streaming) while computing CRC-32 on the fly.
+struct BoundedCrcWriter<W: std::io::Write> {
+    inner: W,
+    written: u64,
+    max_bytes: u64,
+    crc: u32,
+}
+
+impl<W: std::io::Write> std::io::Write for BoundedCrcWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let next = self.written.saturating_add(buf.len() as u64);
+        if next > self.max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unpacked size exceeds declared {} bytes", self.max_bytes),
+            ));
+        }
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        self.crc = crc32_update(self.crc, &buf[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn append_ext(dest: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut s = dest.as_os_str().to_os_string();
+    s.push(suffix);
+    std::path::PathBuf::from(s)
 }
 
 /// Fetch one entry of the remote ZIP at `url` and write it, unpacked, to
@@ -50,40 +101,99 @@ pub async fn extract_remote(
     }
     let name_len = u16_at(&head, 26).ok_or_else(|| bad("short local header"))?;
     let extra_len = u16_at(&head, 28).ok_or_else(|| bad("short local header"))?;
-    let data_at = entry.local_offset + 30 + name_len + extra_len;
+    let data_at = entry
+        .local_offset
+        .checked_add(30)
+        .and_then(|v| v.checked_add(name_len))
+        .and_then(|v| v.checked_add(extra_len))
+        .ok_or_else(|| bad("local header offset overflow"))?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = dest.with_extension("dczip");
+    let tmp = append_ext(dest, ".dczip");
     let file = std::fs::File::create(&tmp)?;
-    let mut sink: Box<dyn Write + Send> = if entry.method == 8 {
-        Box::new(flate2::write::DeflateDecoder::new(std::io::BufWriter::new(file)))
-    } else {
-        Box::new(std::io::BufWriter::new(file))
+    let bw = BoundedCrcWriter {
+        inner: std::io::BufWriter::new(file),
+        written: 0,
+        max_bytes: entry.size,
+        crc: 0,
     };
-    if entry.compressed_size > 0 {
-        let end = data_at + entry.compressed_size - 1;
-        let resp = request(url)
-            .header(reqwest::header::RANGE, format!("bytes={data_at}-{end}"))
-            .send()
-            .await
-            .map_err(|e| Error::Network(e.to_string()))?;
-        if resp.status().as_u16() != 206 {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(Error::Http { status: resp.status().as_u16(), url: url.to_string() });
-        }
-        let mut body = resp.bytes_stream();
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| Error::Network(e.to_string()))?;
-            sink.write_all(&chunk).map_err(|e| bad(&format!("could not unpack: {e}")))?;
-        }
+
+    enum Sink {
+        Deflate(flate2::write::DeflateDecoder<BoundedCrcWriter<std::io::BufWriter<std::fs::File>>>),
+        Stored(BoundedCrcWriter<std::io::BufWriter<std::fs::File>>),
     }
-    sink.flush()?;
-    drop(sink);
-    let written = std::fs::metadata(&tmp)?.len();
+
+    let mut sink = if entry.method == 8 {
+        Sink::Deflate(flate2::write::DeflateDecoder::new(bw))
+    } else {
+        Sink::Stored(bw)
+    };
+
+    let stream_res: Result<(), Error> = async {
+        if entry.compressed_size > 0 {
+            let end = data_at
+                .checked_add(entry.compressed_size - 1)
+                .ok_or_else(|| bad("compressed range overflow"))?;
+            let resp = request(url)
+                .header(reqwest::header::RANGE, format!("bytes={data_at}-{end}"))
+                .send()
+                .await
+                .map_err(|e| Error::Network(e.to_string()))?;
+            if resp.status().as_u16() != 206 {
+                return Err(Error::Http { status: resp.status().as_u16(), url: url.to_string() });
+            }
+            if let Some((start, _, _)) = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(crate::download::parse_content_range)
+            {
+                if start != data_at {
+                    return Err(bad(&format!("server returned range starting at {start}, expected {data_at}")));
+                }
+            }
+            let mut body = resp.bytes_stream();
+            while let Some(chunk) = body.next().await {
+                let chunk = chunk.map_err(|e| Error::Network(e.to_string()))?;
+                let wr = match &mut sink {
+                    Sink::Deflate(d) => d.write_all(&chunk),
+                    Sink::Stored(s) => s.write_all(&chunk),
+                };
+                wr.map_err(|e| bad(&format!("could not unpack: {e}")))?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err(e) = stream_res {
+        drop(sink);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+
+    let final_bw = match sink {
+        Sink::Deflate(d) => d.finish().map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            bad(&format!("corrupt deflate stream: {e}"))
+        })?,
+        Sink::Stored(mut s) => {
+            s.flush()?;
+            s
+        }
+    };
+    let written = final_bw.written;
+    let crc = final_bw.crc;
+    drop(final_bw);
+
     if written != entry.size {
         let _ = std::fs::remove_file(&tmp);
         return Err(bad(&format!("{} unpacked to {written} bytes, expected {}", entry.name, entry.size)));
+    }
+    if entry.crc32 != 0 && crc != entry.crc32 {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(bad(&format!("{} CRC-32 mismatch (got {crc:08x}, expected {:08x})", entry.name, entry.crc32)));
     }
     if dest.exists() {
         std::fs::remove_file(dest)?;
@@ -107,6 +217,9 @@ pub async fn list_remote(request: &RequestFn, url: &str) -> Result<Vec<ZipEntry>
     match parse(&tail, tail_start, total)? {
         Parsed::Entries(e) => Ok(e),
         Parsed::NeedDirectory { offset, len } => {
+            if len > MAX_DIR_SIZE {
+                return Err(bad("central directory exceeds 32 MiB limit"));
+            }
             let (dir, _, _) = fetch_range(request, url, (offset, len)).await?;
             parse_directory(&dir, usize::MAX)
         }
@@ -116,7 +229,10 @@ pub async fn list_remote(request: &RequestFn, url: &str) -> Result<Vec<ZipEntry>
 /// GET `len` bytes from `off`. Returns the body, the offset of its first
 /// byte and the file's total size.
 async fn fetch_range(request: &RequestFn, url: &str, (off, len): (u64, u64)) -> Result<(Vec<u8>, u64, u64), Error> {
-    let header = format!("bytes={off}-{}", off + len.max(1) - 1);
+    let end = off
+        .checked_add(len.max(1) - 1)
+        .ok_or_else(|| bad("byte range overflow"))?;
+    let header = format!("bytes={off}-{end}");
     let resp = request(url)
         .header(reqwest::header::RANGE, header)
         .send()
@@ -176,19 +292,23 @@ fn parse(tail: &[u8], tail_start: u64, total: u64) -> Result<Parsed, Error> {
         let rec_abs = loc.and_then(|l| u64_at(tail, l + 8)).ok_or_else(|| bad("missing ZIP64 locator"))?;
         let rec = rec_abs
             .checked_sub(tail_start)
-            .map(|r| r as usize)
+            .and_then(|r| usize::try_from(r).ok())
             .filter(|&r| tail.get(r..).is_some_and(|s| s.starts_with(b"PK\x06\x06")))
             .ok_or_else(|| bad("ZIP64 record outside the fetched tail"))?;
         count = u64_at(tail, rec + 32).ok_or_else(|| bad("short ZIP64 record"))?;
         size = u64_at(tail, rec + 40).ok_or_else(|| bad("short ZIP64 record"))?;
         offset = u64_at(tail, rec + 48).ok_or_else(|| bad("short ZIP64 record"))?;
     }
-    if offset.saturating_add(size) > total {
+    if size > MAX_DIR_SIZE {
+        return Err(bad("central directory exceeds 32 MiB limit"));
+    }
+    if offset.checked_add(size).is_none_or(|end| end > total) {
         return Err(bad("directory points past the end of the file"));
     }
     if offset >= tail_start {
-        let at = (offset - tail_start) as usize;
-        let dir = tail.get(at..at + size as usize).ok_or_else(|| bad("directory cut short"))?;
+        let at = usize::try_from(offset - tail_start).map_err(|_| bad("directory offset overflow"))?;
+        let end = at.checked_add(size as usize).ok_or_else(|| bad("directory size overflow"))?;
+        let dir = tail.get(at..end).ok_or_else(|| bad("directory cut short"))?;
         return Ok(Parsed::Entries(parse_directory(dir, count as usize)?));
     }
     Ok(Parsed::NeedDirectory { offset, len: size })
@@ -200,6 +320,7 @@ fn parse_directory(dir: &[u8], max: usize) -> Result<Vec<ZipEntry>, Error> {
     while out.len() < max && dir.get(i..).is_some_and(|s| s.starts_with(b"PK\x01\x02")) {
         let short = || bad("directory entry cut short");
         let method = u16_at(dir, i + 10).ok_or_else(short)? as u16;
+        let crc32 = u32_at(dir, i + 16).ok_or_else(short)? as u32;
         let mut local = u32_at(dir, i + 42).ok_or_else(short)?;
         let mut comp = u32_at(dir, i + 20).ok_or_else(short)?;
         let mut size = u32_at(dir, i + 24).ok_or_else(short)?;
@@ -207,10 +328,13 @@ fn parse_directory(dir: &[u8], max: usize) -> Result<Vec<ZipEntry>, Error> {
         let extra_len = u16_at(dir, i + 30).ok_or_else(short)? as usize;
         let comment_len = u16_at(dir, i + 32).ok_or_else(short)? as usize;
         let name_at = i + 46;
-        let name = dir.get(name_at..name_at + name_len).ok_or_else(short)?;
+        let name_end = name_at.checked_add(name_len).ok_or_else(short)?;
+        let extra_end = name_end.checked_add(extra_len).ok_or_else(short)?;
+        let next_i = extra_end.checked_add(comment_len).ok_or_else(short)?;
+        let name = dir.get(name_at..name_end).ok_or_else(short)?;
         let name = String::from_utf8_lossy(name).into_owned();
         // ZIP64 sizes sit in the extra field (id 0x0001), in this order.
-        let extra = dir.get(name_at + name_len..name_at + name_len + extra_len).ok_or_else(short)?;
+        let extra = dir.get(name_end..extra_end).ok_or_else(short)?;
         let mut e = 0;
         while e + 4 <= extra.len() {
             let id = u16_at(extra, e).unwrap_or(0);
@@ -229,10 +353,10 @@ fn parse_directory(dir: &[u8], max: usize) -> Result<Vec<ZipEntry>, Error> {
                     local = u64_at(extra, f).unwrap_or(local);
                 }
             }
-            e += 4 + len;
+            e = e.saturating_add(4).saturating_add(len);
         }
-        out.push(ZipEntry { is_dir: name.ends_with('/'), name, size, compressed_size: comp, method, local_offset: local });
-        i = name_at + name_len + extra_len + comment_len;
+        out.push(ZipEntry { is_dir: name.ends_with('/'), name, size, compressed_size: comp, method, local_offset: local, crc32 });
+        i = next_i;
     }
     Ok(out)
 }

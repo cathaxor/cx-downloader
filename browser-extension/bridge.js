@@ -103,9 +103,25 @@ var DCBridge = (() => {
 
   function later() {
     if (retryTimer) return;
-    retryTimer = setTimeout(connect, backoff);
+    retryTimer = setTimeout(() => { retryTimer = null; connect(); }, backoff);
     backoff = Math.min(backoff * 2, 60000);
+    // MV3 backup: survive 30s service-worker suspension so reconnect still runs when app starts later.
+    try {
+      if (chrome.alarms && chrome.alarms.create) {
+        chrome.alarms.create("dc-bridge-reconnect", { delayInMinutes: 1 });
+      }
+    } catch (e) {}
   }
+  try {
+    if (chrome.alarms && chrome.alarms.onAlarm) {
+      chrome.alarms.onAlarm.addListener((alarm) => {
+        if (alarm && alarm.name === "dc-bridge-reconnect" && !live && !port) {
+          backoff = 1000;
+          connect();
+        }
+      });
+    }
+  } catch (e) {}
 
   function onMessage(m) {
     if (!m || typeof m !== "object") return;
@@ -135,13 +151,12 @@ var DCBridge = (() => {
     if (live && port) {
       try { return await call(msg); } catch (e) { /* fall back below */ }
     }
+    const cur = host || PRIMARY_HOST;
+    const alt = cur === PRIMARY_HOST ? FALLBACK_HOST : PRIMARY_HOST;
     try {
-      return await api.runtime.sendNativeMessage(host || PRIMARY_HOST, msg);
+      return await api.runtime.sendNativeMessage(cur, msg);
     } catch (e) {
-      if ((host || PRIMARY_HOST) !== FALLBACK_HOST) {
-        return api.runtime.sendNativeMessage(FALLBACK_HOST, msg);
-      }
-      throw e;
+      return api.runtime.sendNativeMessage(alt, msg);
     }
   }
 
@@ -190,15 +205,19 @@ var DCBridge = (() => {
   function isExtReq(d) {
     if (!d) return false;
     const src = d.initiator || d.originUrl || d.documentUrl || "";
-    return /^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)
-      || /^(?:chrome|moz|edge|safari-web)-extension:/i.test(d.url || "");
+    if (/^(?:chrome|moz|edge|safari-web)-extension:/i.test(src)
+      || /^(?:chrome|moz|edge|safari-web)-extension:/i.test(d.url || "")) return true;
+    // Ignore background requests with tabId < 0 ONLY when they have no http(s) web origin
+    // (preserves Web Worker / Service Worker media & download contexts).
+    if (typeof d.tabId === "number" && d.tabId < 0 && !/^https?:/i.test(src)) return true;
+    return false;
   }
 
   function listen() {
     const filter = { urls: ["http://*/*", "https://*/*"], types: NAV_TYPES };
     try {
       api.webRequest.onBeforeRequest.addListener((d) => {
-        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
+        if (isExtReq(d)) return;
         const c = ctxOf(d.requestId);
         c.method = String(d.method || "GET").toUpperCase();
         c.url = d.url;
@@ -212,20 +231,20 @@ var DCBridge = (() => {
       if (chrome.webRequest && chrome.webRequest.OnSendHeadersOptions
           && Object.prototype.hasOwnProperty.call(chrome.webRequest.OnSendHeadersOptions, "EXTRA_HEADERS")) spec.push("extraHeaders");
       api.webRequest.onSendHeaders.addListener((d) => {
-        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
+        if (isExtReq(d)) return;
         ctxOf(d.requestId).headers = d.requestHeaders || [];
       }, filter, spec);
     } catch (e) { /* headers optional */ }
     try {
       api.webRequest.onBeforeRedirect.addListener((d) => {
-        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
+        if (isExtReq(d)) return;
         const c = byId.get(d.requestId);
         if (c && d.redirectUrl) index(d.redirectUrl, c);
       }, filter);
     } catch (e) {}
     try {
       api.webRequest.onResponseStarted.addListener((d) => {
-        if (isExtReq(d) || (typeof d.tabId === "number" && d.tabId < 0)) return;
+        if (isExtReq(d)) return;
         const c = byId.get(d.requestId);
         if (!c) return;
         if (d.ip) c.ip = d.ip;

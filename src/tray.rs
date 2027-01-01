@@ -124,6 +124,7 @@ fn signal_show() {
         let ev = win32::OpenEventW(win32::EVENT_MODIFY_STATE, 0, name.as_ptr());
         if ev != 0 {
             win32::SetEvent(ev);
+            win32::CloseHandle(ev);
             return;
         }
         let title = wide(TRAY_TIP);
@@ -249,6 +250,11 @@ fn has_pending_ipc_files() -> bool {
         || dir.join("cmd.json").exists()
 }
 
+fn ui_json_mtime() -> Option<std::time::SystemTime> {
+    let dir = crate::model::config_dir()?;
+    std::fs::metadata(dir.join("ui.json")).ok()?.modified().ok()
+}
+
 /// Schedule a one-shot working-set trim 3.5s after process start (independent
 /// of egui's repaint loop) to flush untouched DXGI adapter-enumeration pages.
 pub fn schedule_startup_trim() {
@@ -277,6 +283,7 @@ pub fn start_keepalive() {
     }
     std::thread::spawn(|| {
         let mut seen = FRAMES.load(Ordering::Relaxed);
+        let mut last_ui_mtime = ui_json_mtime();
         let mut ticks = 0u32;
         let mut trimmed_while_parked = false;
         loop {
@@ -293,9 +300,21 @@ pub fn start_keepalive() {
                     trim_memory();
                     trimmed_while_parked = true;
                 }
-                // Wake GUI immediately if browser extension / dialog / tray sends work
+                let ui_changed = if ticks % 4 == 0 {
+                    let cur = ui_json_mtime();
+                    if cur != last_ui_mtime {
+                        last_ui_mtime = cur;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                // Wake GUI immediately if browser extension / dialog / settings / tray sends work
                 if SHOW_REQUESTED.load(Ordering::Relaxed)
                     || QUIT.load(Ordering::Relaxed)
+                    || ui_changed
                     || has_pending_ipc_files()
                 {
                     trimmed_while_parked = false;
@@ -556,6 +575,25 @@ pub fn install_menu_handler() {
             nudge_paint();
         } else if ev.id() == "tray-exit" {
             request_quit();
+        }
+    }));
+    // Handle left-click and double-click on the tray icon directly on the tray
+    // event thread so waking from 0 FPS Deep Tray Sleep is instant (0ms delay).
+    tray_icon::TrayIconEvent::set_event_handler(Some(|ev: tray_icon::TrayIconEvent| {
+        if matches!(
+            ev,
+            tray_icon::TrayIconEvent::Click {
+                button: tray_icon::MouseButton::Left,
+                button_state: tray_icon::MouseButtonState::Up,
+                ..
+            } | tray_icon::TrayIconEvent::DoubleClick {
+                button: tray_icon::MouseButton::Left,
+                ..
+            }
+        ) {
+            request_show();
+            show();
+            nudge_paint();
         }
     }));
 }
@@ -868,6 +906,7 @@ mod win32 {
         pub fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> isize;
         pub fn SetEvent(event: isize) -> i32;
         pub fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
+        pub fn CloseHandle(handle: isize) -> i32;
     }
 
     pub const SW_HIDE: i32 = 0;

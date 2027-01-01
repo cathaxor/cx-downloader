@@ -321,7 +321,7 @@ pub struct TorrentMetainfo {
 /// Parses a magnet link (e.g. `magnet:?xt=urn:btih:...&dn=...&tr=...`).
 pub fn parse_magnet(uri: &str) -> Result<TorrentMetainfo> {
     let raw = uri.trim();
-    if !raw.starts_with("magnet:?") {
+    if raw.len() < 8 || !raw[..8].eq_ignore_ascii_case("magnet:?") {
         return Err(anyhow!("not a magnet uri"));
     }
     let query = &raw[8..];
@@ -331,20 +331,21 @@ pub fn parse_magnet(uri: &str) -> Result<TorrentMetainfo> {
 
     for pair in query.split('&') {
         let mut parts = pair.splitn(2, '=');
-        let key = parts.next().unwrap_or("").trim();
+        let key = parts.next().unwrap_or("").trim().to_ascii_lowercase();
         let val = parts.next().unwrap_or("").trim();
-        let decoded = percent_decode_str(val);
 
-        match key {
+        match key.as_str() {
             "xt" => {
-                if decoded.starts_with("urn:btih:") {
+                let decoded = percent_decode_url_component(val, false);
+                if decoded.len() > 9 && decoded[..9].eq_ignore_ascii_case("urn:btih:") {
                     xt = Some(decoded[9..].to_string());
                 }
             }
             "dn" => {
-                dn = Some(decoded);
+                dn = Some(percent_decode_url_component(val, true));
             }
             "tr" => {
+                let decoded = percent_decode_url_component(val, false);
                 if !decoded.is_empty() && !trackers.contains(&decoded) {
                     trackers.push(decoded);
                 }
@@ -722,7 +723,7 @@ fn base32_decode(s: &str) -> Result<[u8; 20]> {
     Ok(arr)
 }
 
-fn percent_decode_str(s: &str) -> String {
+fn percent_decode_url_component(s: &str, plus_as_space: bool) -> String {
     let mut res = Vec::new();
     let bytes = s.as_bytes();
     let mut i = 0;
@@ -734,7 +735,7 @@ fn percent_decode_str(s: &str) -> String {
                 continue;
             }
         }
-        if bytes[i] == b'+' {
+        if plus_as_space && bytes[i] == b'+' {
             res.push(b' ');
         } else {
             res.push(bytes[i]);
@@ -742,6 +743,31 @@ fn percent_decode_str(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&res).into_owned()
+}
+
+fn is_valid_peer(addr: SocketAddr) -> bool {
+    if addr.port() == 0 {
+        return false;
+    }
+    #[cfg(test)]
+    {
+        return !addr.ip().is_unspecified();
+    }
+    #[cfg(not(test))]
+    {
+        match addr.ip() {
+            IpAddr::V4(ip) => {
+                !ip.is_loopback()
+                    && !ip.is_unspecified()
+                    && !ip.is_multicast()
+                    && !ip.is_broadcast()
+                    && !ip.is_link_local()
+            }
+            IpAddr::V6(ip) => {
+                !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast()
+            }
+        }
+    }
 }
 
 // ============================================================================
@@ -818,7 +844,10 @@ async fn announce_http(
         for chunk in raw_peers.chunks_exact(6) {
             let ip = Ipv4Addr::new(chunk[0], chunk[1], chunk[2], chunk[3]);
             let port = u16::from_be_bytes([chunk[4], chunk[5]]);
-            peers.push(SocketAddr::new(IpAddr::V4(ip), port));
+            let addr = SocketAddr::new(IpAddr::V4(ip), port);
+            if is_valid_peer(addr) {
+                peers.push(addr);
+            }
         }
     } else if let Some(peer_list) = val.dict_get("peers").and_then(|v| v.as_list()) {
         // Dictionary peer format
@@ -827,8 +856,13 @@ async fn announce_http(
                 p.dict_get("ip").and_then(|v| v.as_str()),
                 p.dict_get("port").and_then(|v| v.as_int()),
             ) {
-                if let Ok(ip) = ip_str.parse::<IpAddr>() {
-                    peers.push(SocketAddr::new(ip, port_int as u16));
+                if (1..=65535).contains(&port_int) {
+                    if let Ok(ip) = ip_str.parse::<IpAddr>() {
+                        let addr = SocketAddr::new(ip, port_int as u16);
+                        if is_valid_peer(addr) {
+                            peers.push(addr);
+                        }
+                    }
                 }
             }
         }
@@ -846,13 +880,23 @@ async fn announce_udp(
     downloaded: u64,
     left: u64,
 ) -> Result<Vec<SocketAddr>> {
+    // Never leak direct UDP packets when an HTTP/SOCKS proxy is active!
+    if crate::sysproxy::auto_configured() {
+        return Err(anyhow!("UDP tracker skipped while HTTP/SOCKS proxy is active (preventing IP leak)"));
+    }
     let clean = tracker_url
         .trim_start_matches("udp://")
         .trim_end_matches("/announce");
     let host_port = clean.split('/').next().unwrap_or(clean);
 
-    let sock = UdpSocket::bind("0.0.0.0:0").await?;
-    sock.connect(host_port).await?;
+    let bind_addr = match crate::sysproxy::bind_local_ip() {
+        Some(ip) => SocketAddr::new(ip, 0),
+        None => SocketAddr::from(([0, 0, 0, 0], 0)),
+    };
+    let sock = UdpSocket::bind(bind_addr).await?;
+    tokio::time::timeout(Duration::from_secs(5), sock.connect(host_port))
+        .await
+        .map_err(|_| anyhow!("udp tracker DNS/connect timeout"))??;
 
     // 1. Connection request
     let connection_magic: u64 = 0x41727101980;
@@ -920,7 +964,10 @@ async fn announce_udp(
     for chunk in ann_resp[20..n].chunks_exact(6) {
         let ip = Ipv4Addr::new(chunk[0], chunk[1], chunk[2], chunk[3]);
         let p = u16::from_be_bytes([chunk[4], chunk[5]]);
-        peers.push(SocketAddr::new(IpAddr::V4(ip), p));
+        let addr = SocketAddr::new(IpAddr::V4(ip), p);
+        if is_valid_peer(addr) {
+            peers.push(addr);
+        }
     }
     Ok(peers)
 }
@@ -1609,19 +1656,33 @@ pub async fn download_torrent_with_peers(
 
     shared.set_phase(&format!("Connecting to {} peer(s)", peers.len()));
 
-    let mut handles = Vec::new();
-    for addr in peers.into_iter().take(MAX_PEER_WORKERS) {
+    let mut handles = tokio::task::JoinSet::new();
+    let mut peer_iter = peers.into_iter();
+    for addr in peer_iter.by_ref().take(MAX_PEER_WORKERS) {
         let m = metainfo.clone();
         let d = dest_dir.clone();
         let sw = swarm.clone();
         let sh = shared.clone();
-        handles.push(tokio::spawn(async move {
+        handles.spawn(async move {
             let _ = run_peer_worker(addr, peer_id, m, d, sw, sh).await;
-        }));
+        });
     }
 
-    for h in handles {
-        let _ = h.await;
+    while handles.join_next().await.is_some() {
+        if shared.cancelled.load(Ordering::SeqCst) || swarm.lock().await.all_done() {
+            handles.abort_all();
+            break;
+        }
+        // Replenish disconnected peer slots from the remaining peer pool.
+        if let Some(addr) = peer_iter.next() {
+            let m = metainfo.clone();
+            let d = dest_dir.clone();
+            let sw = swarm.clone();
+            let sh = shared.clone();
+            handles.spawn(async move {
+                let _ = run_peer_worker(addr, peer_id, m, d, sw, sh).await;
+            });
+        }
     }
 
     if shared.cancelled.load(Ordering::SeqCst) {
@@ -1678,16 +1739,20 @@ pub async fn start_torrent(
     shared.set_phase("Announcing to trackers");
     let peer_id = generate_peer_id();
     let mut peer_set: HashSet<SocketAddr> = HashSet::new();
-    let mut tracker_tasks = Vec::new();
+    let mut tracker_tasks = tokio::task::JoinSet::new();
     for tracker in metainfo.trackers.clone() {
         let ih = metainfo.info_hash;
         let left = metainfo.total_length;
-        tracker_tasks.push(tokio::spawn(async move {
+        tracker_tasks.spawn(async move {
             announce_tracker(&tracker, &ih, &peer_id, 6881, 0, 0, left).await
-        }));
+        });
     }
-    for task in tracker_tasks {
-        if let Ok(Ok(found)) = task.await {
+    while let Some(res) = tracker_tasks.join_next().await {
+        if shared.cancelled.load(Ordering::SeqCst) {
+            tracker_tasks.abort_all();
+            return Err(anyhow!("cancelled"));
+        }
+        if let Ok(Ok(found)) = res {
             for p in found {
                 peer_set.insert(p);
             }

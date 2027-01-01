@@ -422,6 +422,84 @@ pub fn job_log_path(key: &str) -> Option<PathBuf> {
     crate::model::config_dir().map(|d| d.join("logs").join(format!("{key}.log")))
 }
 
+/// Append `.ext` to the full filename (e.g. `video.mp4` -> `video.mp4.dcpart`)
+/// instead of replacing the extension, so `video.mp4` and `video.mkv` never
+/// collide on the same sidecar/partial files.
+pub(crate) fn sidecar(dest: &std::path::Path, ext: &str) -> PathBuf {
+    let mut s = dest.as_os_str().to_os_string();
+    s.push(".");
+    s.push(ext);
+    PathBuf::from(s)
+}
+
+/// Rename `src` to `dest`, replacing an existing `dest` on Windows where
+/// `tokio::fs::rename` otherwise fails with `AlreadyExists`/`PermissionDenied`.
+pub(crate) async fn replace_rename(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    match tokio::fs::rename(src, dest).await {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            if dest.exists() {
+                let _ = tokio::fs::remove_file(dest).await;
+                if tokio::fs::rename(src, dest).await.is_ok() {
+                    return Ok(());
+                }
+            }
+            Err(first_err)
+        }
+    }
+}
+
+/// Parse an HTTP `Content-Range: bytes start-end/total` (or `bytes start-end/*`) header.
+fn parse_content_range_hdr(v: &str) -> Option<(u64, u64, Option<u64>)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start();
+    let (range, total) = rest.split_once('/')?;
+    let (a, b) = range.trim().split_once('-')?;
+    let a: u64 = a.trim().parse().ok()?;
+    let b: u64 = b.trim().parse().ok()?;
+    if a > b {
+        return None;
+    }
+    let total = match total.trim() {
+        "*" => None,
+        t => {
+            let tot: u64 = t.parse().ok()?;
+            if b >= tot {
+                return None;
+            }
+            Some(tot)
+        }
+    };
+    Some((a, b, total))
+}
+
+/// Apply proxy settings to a `yt-dlp` command cleanly:
+/// - When `proxy` is `None` (Direct mode or bypassed host): pass `--proxy ""` and strip
+///   inherited `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` env vars so yt-dlp cannot fall back
+///   to Windows registry or shell proxies.
+/// - When `proxy` is `socks*`: pass `--proxy <p>` and `ALL_PROXY` ONLY (do NOT set
+///   `HTTP_PROXY`/`HTTPS_PROXY` to `socks5h://`, which breaks FFmpeg's `httpproxy` handler).
+pub(crate) fn apply_ytdlp_proxy(cmd: &mut tokio::process::Command, proxy: Option<&str>) {
+    for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
+        cmd.env_remove(k);
+    }
+    match proxy {
+        Some(p) if !p.trim().is_empty() => {
+            cmd.arg("--proxy").arg(p);
+            let low = p.to_ascii_lowercase();
+            if low.starts_with("socks") {
+                cmd.env("ALL_PROXY", p);
+            } else {
+                cmd.env("HTTP_PROXY", p)
+                    .env("HTTPS_PROXY", p)
+                    .env("ALL_PROXY", p);
+            }
+        }
+        _ => {
+            cmd.arg("--proxy").arg("");
+        }
+    }
+}
+
 /// Append one line to download `key`'s log, keeping the file small.
 pub fn job_log(key: &str, line: impl AsRef<str>) {
     let Some(path) = job_log_path(key) else { return };
@@ -430,7 +508,13 @@ pub fn job_log(key: &str, line: impl AsRef<str>) {
     }
     if std::fs::metadata(&path).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
         if let Ok(old) = std::fs::read_to_string(&path) {
-            let keep = &old[old.len() / 2..];
+            let mid = old.len() / 2;
+            let start = old
+                .char_indices()
+                .map(|(i, _)| i)
+                .find(|&i| i >= mid)
+                .unwrap_or(old.len());
+            let keep = &old[start..];
             let cut = keep.find('\n').map(|i| &keep[i + 1..]).unwrap_or(keep);
             let _ = std::fs::write(&path, cut);
         }
@@ -467,6 +551,11 @@ pub fn partial_paths(dest: &std::path::Path) -> Vec<PathBuf> {
     let mut v = vec![
         cx_engine::data_path(dest),
         cx_engine::journal_path(dest),
+        sidecar(dest, "dcpart"),
+        sidecar(dest, "dcmeta"),
+        sidecar(dest, "dcftp"),
+        sidecar(dest, "dcftpparts"),
+        sidecar(dest, "hlsmap"),
         dest.with_extension("dcftp"),
         dest.with_extension("dcftpparts"),
     ];
@@ -575,21 +664,30 @@ impl EngineOpts {
     }
 
     pub(crate) fn get(&self, client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
-        self.apply(client.get(url), Some(url))
+        self.apply_with_method(client.get(url), Some(url), "GET")
     }
 
     fn post(&self, client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
-        self.apply(client.post(url), Some(url))
+        self.apply_with_method(client.post(url), Some(url), "POST")
     }
 
     fn head(&self, client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
-        self.apply(client.head(url), Some(url))
+        self.apply_with_method(client.head(url), Some(url), "HEAD")
     }
 
     pub(crate) fn apply(
         &self,
+        r: reqwest::RequestBuilder,
+        url: Option<&str>,
+    ) -> reqwest::RequestBuilder {
+        self.apply_with_method(r, url, "GET")
+    }
+
+    fn apply_with_method(
+        &self,
         mut r: reqwest::RequestBuilder,
         url: Option<&str>,
+        method: &str,
     ) -> reqwest::RequestBuilder {
         r = r
             .header(reqwest::header::ACCEPT, "*/*")
@@ -670,15 +768,26 @@ impl EngineOpts {
                 }
             }
         }
-        let digest = if self.username.trim().is_empty() { None } else { mutex_guard(&self.digest).clone() };
-        if let (Some(mut d), Some(u)) = (digest, url) {
-            let uri = reqwest::Url::parse(u)
-                .map(|x| format!("{}{}", x.path(), x.query().map(|q| format!("?{q}")).unwrap_or_default()))
-                .unwrap_or_else(|_| "/".into());
-            let h = d.header(self.username.trim(), &self.password, "GET", &uri);
-            if let Some(stored) = mutex_guard(&self.digest).as_mut() {
-                stored.nc = d.nc;
-            }
+        let digest_hdr = if !self.username.trim().is_empty() {
+            url.and_then(|u| {
+                let mut g = mutex_guard(&self.digest);
+                g.as_mut().map(|d| {
+                    let uri = reqwest::Url::parse(u)
+                        .map(|x| {
+                            format!(
+                                "{}{}",
+                                x.path(),
+                                x.query().map(|q| format!("?{q}")).unwrap_or_default()
+                            )
+                        })
+                        .unwrap_or_else(|_| "/".into());
+                    d.header(self.username.trim(), &self.password, method, &uri)
+                })
+            })
+        } else {
+            None
+        };
+        if let Some(h) = digest_hdr {
             r = r.header(reqwest::header::AUTHORIZATION, h);
         } else if !self.username.trim().is_empty() {
             r = r.basic_auth(
@@ -761,14 +870,14 @@ struct ResumeMeta {
 }
 
 fn resume_meta_path(dest: &std::path::Path) -> std::path::PathBuf {
-    dest.with_extension("dcmeta")
+    sidecar(dest, "dcmeta")
 }
 
 /// Resume metadata is useful only while partial data exists. Call after
 /// successful completion/verification; retain it for paused/failed jobs.
 fn cleanup_completed_resume(dest: &std::path::Path) {
-    if !dest.is_file() || dest.with_extension("dcpart").exists()
-        || (0..16).any(|i| dest.with_extension(format!("dcpart{i}")).exists())
+    if !dest.is_file() || sidecar(dest, "dcpart").exists()
+        || (0..16).any(|i| sidecar(dest, &format!("dcpart{i}")).exists())
         || has_partial(dest) {
         return;
     }
@@ -815,7 +924,7 @@ pub(crate) fn resume_offset(
     total: Option<u64>,
     conns: usize,
 ) -> u64 {
-    let part = dest.with_extension(part_ext);
+    let part = sidecar(dest, part_ext);
     let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     match read_resume_meta(dest) {
         Some(meta) if meta_matches(&meta, url, total, conns) => {
@@ -836,7 +945,7 @@ pub(crate) fn resume_offset(
             // Bound to different bytes: discard, never resume across URLs.
             let _ = std::fs::remove_file(&part);
             for i in 0..16 {
-                let _ = std::fs::remove_file(dest.with_extension(format!("dcpart{i}")));
+                let _ = std::fs::remove_file(sidecar(dest, &format!("dcpart{i}")));
             }
             let _ = std::fs::remove_file(resume_meta_path(dest));
             write_resume_meta(dest, url, total, conns);
@@ -1347,7 +1456,15 @@ pub fn normalize_media_url(url: &str) -> String {
 }
 
 fn is_youtube_page(url: &str) -> bool {
-    url.contains("youtube.com") || url.contains("youtu.be")
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .is_some_and(|h| {
+            h == "youtube.com"
+                || h.ends_with(".youtube.com")
+                || h == "youtu.be"
+                || h.ends_with(".youtu.be")
+        })
 }
 
 /// Verify a finished file against an expected SHA-256 hex digest.
@@ -2222,9 +2339,9 @@ fn try_decipher_at(js: &str, p: usize) -> Option<(String, Vec<SigOp>)> {
     let needle = format!("{obj}={{");
     while let Some(rel) = js[search..].find(needle.as_str()) {
         let abs = search + rel;
-        let ok_before = abs
-            .checked_sub(1)
-            .and_then(|i| js[i..].chars().next())
+        let ok_before = js[..abs]
+            .chars()
+            .next_back()
             .map(|c| !is_ident_char(c))
             .unwrap_or(true);
         if ok_before {
@@ -2232,7 +2349,7 @@ fn try_decipher_at(js: &str, p: usize) -> Option<(String, Vec<SigOp>)> {
             def_at = Some(abs + needle.len());
             break;
         }
-        search = abs + 1;
+        search = abs + needle.len();
     }
     let mut d = def_at?;
     // We start INSIDE the object's braces, so the depth starts at 1; the
@@ -3413,8 +3530,8 @@ async fn download_hls(
     let dest: &PathBuf = if opts.allow_rename
         && dest.exists()
         && !opts.overwrite_existing
-        && !dest.with_extension("hlsmap").exists()
-        && !dest.with_extension("hls0").exists()
+        && !sidecar(dest, "hlsmap").exists()
+        && !sidecar(dest, "hls0").exists()
     {
         renamed = crate::model::conflict_free_dest(dest);
         if let Some(name) = renamed.file_name().map(|s| s.to_string_lossy().to_string()) {
@@ -3570,7 +3687,7 @@ async fn download_hls(
     // 3. Resume map: {playlist, count, done:[idx]}. Entries only count
     // when their part file is still on disk (cleanups must not brick
     // the merge into "segment missing").
-    let map_path = dest.with_extension("hlsmap");
+    let map_path = sidecar(dest, "hlsmap");
     let mut done: std::collections::HashSet<usize> = std::collections::HashSet::new();
     if let Ok(raw) = std::fs::read_to_string(&map_path) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -3582,7 +3699,7 @@ async fn download_hls(
                 // map listed (it is only rewritten at the end, so a stopped
                 // run listed none and resume re-fetched everything).
                 for i in 0..segs.len() {
-                    if dest.with_extension(format!("hls{i}")).exists() {
+                    if sidecar(dest, &format!("hls{i}")).exists() {
                         done.insert(i);
                     }
                 }
@@ -3608,14 +3725,14 @@ async fn download_hls(
     if segs.len() <= 256 {
         let mut total_known: u64 = 0;
         let mut any_known = false;
-        let mut probes = Vec::new();
+        let mut probes = tokio::task::JoinSet::new();
         for s in &segs {
             let client = client.clone();
             let opts = opts.clone();
             let u = s.clone();
             let sem = sem.clone();
             let shared = shared.clone();
-            probes.push(tokio::spawn(async move {
+            probes.spawn(async move {
                 let _p = sem.acquire_owned().await;
                 if shared.cancelled.load(Ordering::SeqCst) {
                     return None;
@@ -3630,13 +3747,14 @@ async fn download_hls(
                     .ok()?;
                 let cr = r.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
                 cr.split('/').next_back()?.parse::<u64>().ok()
-            }));
+            });
         }
-        for h in probes {
+        while let Some(res) = probes.join_next().await {
             if shared.cancelled.load(Ordering::SeqCst) {
+                probes.abort_all();
                 return Err(anyhow!("cancelled"));
             }
-            if let Ok(Some(n)) = h.await {
+            if let Ok(Some(n)) = res {
                 total_known = total_known.saturating_add(n);
                 any_known = true;
             }
@@ -3670,7 +3788,7 @@ async fn download_hls(
         let mut seeded = 0u64;
         for i in done.iter() {
             seeded = seeded.saturating_add(
-                std::fs::metadata(dest.with_extension(format!("hls{i}")))
+                std::fs::metadata(sidecar(dest, &format!("hls{i}")))
                     .map(|m| m.len())
                     .unwrap_or(0),
             );
@@ -3682,7 +3800,7 @@ async fn download_hls(
     );
     let abort = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let max_retries = opts.max_retries.max(1);
-    let mut handles = Vec::new();
+    let mut handles = tokio::task::JoinSet::new();
     for (idx, seg_url) in segs.iter().enumerate() {
         if done.contains(&idx) {
             continue;
@@ -3690,14 +3808,15 @@ async fn download_hls(
         let client = client.clone();
         let opts = opts.clone();
         let url = seg_url.clone();
-        let part = dest.with_extension(format!("hls{idx}"));
+        let part = sidecar(dest, &format!("hls{idx}"));
+        let staging = sidecar(dest, &format!("hls{idx}tmp"));
         let shared = shared.clone();
         let limiter = limiter.clone();
         let abort = abort.clone();
         let sem = sem.clone();
         let seg_key = schedule.get(idx).cloned().flatten();
         let key_map = key_map.clone();
-        handles.push(tokio::spawn(async move {
+        handles.spawn(async move {
             let _permit = sem.acquire_owned().await.map_err(|e| anyhow!("semaphore: {e}"))?;
             let _host_slot = host_slot(&url, opts.per_host_conns).await;
             // Per-segment key from the schedule (P3 rotation): explicit IV
@@ -3842,27 +3961,33 @@ async fn download_hls(
                 // Temp file + rename: a segment file exists only when whole,
                 // so resume can trust any it finds (an abort mid-write used to
                 // leave a short file behind).
-                let staging = part.with_extension(format!("hls{idx}tmp"));
+                // Temp file + rename: a segment file exists only when whole,
+                // so resume can trust any it finds (an abort mid-write used to
+                // leave a short file behind).
                 tokio::fs::write(&staging, &plain).await.map_err(|e| anyhow!(io_message(&e)))?;
-                tokio::fs::rename(&staging, &part).await.map_err(|e| anyhow!(io_message(&e)))?;
+                replace_rename(&staging, &part).await.map_err(|e| anyhow!(io_message(&e)))?;
                 let got = attempt_bytes.max(1);
                 set_segment_progress(&shared, idx, got, Some(got));
                 return Ok::<(), anyhow::Error>(());
             }
-        }));
+        });
     }
     let mut first_err: Option<anyhow::Error> = None;
-    for h in handles {
-        match h.await {
+    while let Some(res) = handles.join_next().await {
+        match res {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 if first_err.is_none() {
                     first_err = Some(e);
+                    abort.store(true, Ordering::SeqCst);
+                    handles.abort_all();
                 }
             }
             Err(e) => {
-                if first_err.is_none() {
+                if first_err.is_none() && !e.is_cancelled() {
                     first_err = Some(anyhow!("segment task: {e}"));
+                    abort.store(true, Ordering::SeqCst);
+                    handles.abort_all();
                 }
             }
         }
@@ -3875,7 +4000,7 @@ async fn download_hls(
         done.insert(i);
     }
     save_map(&done);
-    let tmp = dest.with_extension("dcpart");
+    let tmp = sidecar(dest, "dcpart");
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -3893,7 +4018,7 @@ async fn download_hls(
             limiter.consume(init.len() as u64).await;
         }
         for i in 0..segs.len() {
-            let part = dest.with_extension(format!("hls{i}"));
+            let part = sidecar(dest, &format!("hls{i}"));
             let mut f = tokio::fs::File::open(&part)
                 .await
                 .map_err(|_| anyhow!("segment {i} missing after download — retry the download"))?;
@@ -3907,7 +4032,7 @@ async fn download_hls(
     let final_len = tokio::fs::metadata(&tmp).await.map(|m| m.len()).unwrap_or(0);
     shared.total.store(final_len, Ordering::SeqCst);
     shared.has_total.store(true, Ordering::SeqCst);
-    tokio::fs::rename(&tmp, dest)
+    replace_rename(&tmp, dest)
         .await
         .map_err(|e| anyhow!(io_message(&e)))?;
     if !opts.expected_sha256.trim().is_empty() {
@@ -4609,10 +4734,10 @@ async fn download_inner(
     let normalized = normalize_media_url(&url);
     if normalized != url {
         url = normalized;
-        let _ = tokio::fs::remove_file(dest.with_extension("dcpart")).await;
-        let _ = tokio::fs::remove_file(dest.with_extension("dcmeta")).await;
+        let _ = tokio::fs::remove_file(sidecar(&dest, "dcpart")).await;
+        let _ = tokio::fs::remove_file(sidecar(&dest, "dcmeta")).await;
         for i in 0..16 {
-            let _ = tokio::fs::remove_file(dest.with_extension(format!("dcpart{i}"))).await;
+            let _ = tokio::fs::remove_file(sidecar(&dest, &format!("dcpart{i}"))).await;
         }
         shared.downloaded.store(0, Ordering::SeqCst);
     }
@@ -4621,10 +4746,10 @@ async fn download_inner(
     // and the progressive path never see the HTML shell.
     if let Some(inner) = unwrap_player_url(&url) {
         url = inner;
-        let _ = tokio::fs::remove_file(dest.with_extension("dcpart")).await;
-        let _ = tokio::fs::remove_file(dest.with_extension("dcmeta")).await;
+        let _ = tokio::fs::remove_file(sidecar(&dest, "dcpart")).await;
+        let _ = tokio::fs::remove_file(sidecar(&dest, "dcmeta")).await;
         for i in 0..16 {
-            let _ = tokio::fs::remove_file(dest.with_extension(format!("dcpart{i}"))).await;
+            let _ = tokio::fs::remove_file(sidecar(&dest, &format!("dcpart{i}"))).await;
         }
         shared.downloaded.store(0, Ordering::SeqCst);
     }
@@ -4640,7 +4765,7 @@ async fn download_inner(
             tokio::fs::create_dir_all(parent).await?;
         }
         if opts.allow_rename && dest.exists() && !opts.overwrite_existing {
-            let resumable_here = dest.with_extension("dcpart").exists();
+            let resumable_here = sidecar(&dest, "dcpart").exists() || sidecar(&dest, "dcftp").exists();
             if !resumable_here {
                 dest = crate::model::conflict_free_dest(&dest);
                 if let Some(name) = dest
@@ -5068,8 +5193,8 @@ async fn download_inner(
     // The Add dialog's "overwrite" choice (and redownload flows, which clear
     // state first) replace the file instead.
     if opts.allow_rename && dest.exists() && !opts.overwrite_existing {
-        let resumable_here = dest.with_extension("dcpart").exists()
-            || (0..16).any(|i| dest.with_extension(format!("dcpart{i}")).exists())
+        let resumable_here = sidecar(&dest, "dcpart").exists()
+            || (0..16).any(|i| sidecar(&dest, &format!("dcpart{i}")).exists())
             || has_partial(&dest);
         if !resumable_here {
             dest = crate::model::conflict_free_dest(&dest);
@@ -5166,12 +5291,12 @@ async fn download_inner(
                         // against a different URL would corrupt the file.
                         // (The resume sidecar is dropped too; the new URL
                         // rebinds it on first write.)
-                        let _ = tokio::fs::remove_file(dest.with_extension("dcpart")).await;
-                        let _ = tokio::fs::remove_file(dest.with_extension("dcmeta")).await;
+                        let _ = tokio::fs::remove_file(sidecar(&dest, "dcpart")).await;
+                        let _ = tokio::fs::remove_file(sidecar(&dest, "dcmeta")).await;
                         remove_partial(&dest);
                         for i in 0..16 {
                             let _ = tokio::fs::remove_file(
-                                dest.with_extension(format!("dcpart{i}")),
+                                sidecar(&dest, &format!("dcpart{i}")),
                             )
                             .await;
                         }
@@ -6104,12 +6229,8 @@ pub async fn playlist_entries(url: &str, opts: &EngineOpts) -> Result<(String, V
     if let Some((name, path)) = js_runtime_path() {
         cmd.arg("--js-runtimes").arg(format!("{name}:{}", path.display()));
     }
-    if let Some(p) = opts.effective_proxy(url) {
-        cmd.arg("--proxy").arg(&p);
-        cmd.env("HTTP_PROXY", &p)
-            .env("HTTPS_PROXY", &p)
-            .env("ALL_PROXY", &p);
-    }
+    let proxy_opt = opts.effective_proxy(url);
+    apply_ytdlp_proxy(&mut cmd, proxy_opt.as_deref());
     cmd.arg("--").arg(url).stdin(std::process::Stdio::null());
     let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
         .await
@@ -7529,31 +7650,6 @@ async fn download_with_ytdlp(
     shared.external_helper.store(true, Ordering::SeqCst);
     shared.ytdlp_tried.store(true, Ordering::SeqCst);
     wait_if_paused(shared).await?;
-    // Gate concurrent yt-dlp subprocesses to at most 2 at once: prevents
-    // Python/PyInstaller RAM spikes (~80 MB each) and YouTube/Instagram 429
-    // rate-limit blocks when downloading playlists or multiple Reels.
-    static YTDLP_SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
-    let sem = YTDLP_SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)));
-    let _ytdlp_permit = match sem.try_acquire() {
-        Ok(p) => p,
-        Err(_) => {
-            shared.set_phase("Waiting for media slot…");
-            loop {
-                if shared.cancelled.load(Ordering::SeqCst) {
-                    return Err(anyhow!("cancelled"));
-                }
-                if let Ok(Ok(p)) = tokio::time::timeout(
-                    std::time::Duration::from_millis(250),
-                    sem.acquire(),
-                )
-                .await
-                {
-                    break p;
-                }
-            }
-        }
-    };
-    wait_if_paused(shared).await?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -7705,12 +7801,8 @@ async fn download_with_ytdlp(
             cmd.arg("--add-header").arg(format!("{name}:{value}"));
         }
     }
-    if let Some(p) = opts.effective_proxy(url) {
-        cmd.arg("--proxy").arg(&p);
-        cmd.env("HTTP_PROXY", &p)
-            .env("HTTPS_PROXY", &p)
-            .env("ALL_PROXY", &p);
-    }
+    let proxy_opt = opts.effective_proxy(url);
+    apply_ytdlp_proxy(&mut cmd, proxy_opt.as_deref());
     if opts.overwrite_existing {
         cmd.arg("--force-overwrites");
     }
@@ -7726,6 +7818,29 @@ async fn download_with_ytdlp(
             cmd.arg("--convert-subs").arg("srt");
         }
     }
+    // Acquire yt-dlp concurrency slot ONLY right before spawning (never while paused
+    // or while downloading FFmpeg/Deno helpers), capped to 2 simultaneous yt-dlp jobs.
+    static YTDLP_SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let sem = YTDLP_SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)));
+    let _ytdlp_permit = loop {
+        wait_if_paused(shared).await?;
+        if let Ok(p) = sem.try_acquire() {
+            break p;
+        }
+        shared.set_phase("Waiting for media slot…");
+        if let Ok(Ok(p)) = tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            sem.acquire(),
+        )
+        .await
+        {
+            if shared.paused.load(Ordering::SeqCst) {
+                drop(p);
+                continue;
+            }
+            break p;
+        }
+    };
     cmd.arg("--").arg(url);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -8809,19 +8924,19 @@ async fn dash_rep_download(
         // part file; concatenation below stays strictly ordered.
         let slots = parallel.clamp(2, 8);
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(slots));
-        let mut handles = Vec::with_capacity(n);
+        let mut handles = tokio::task::JoinSet::new();
         for i in 0..n {
             let num = rep.start_number.saturating_add(i as u64);
             let time = rep.timeline_origin.map(|(t0, d)| t0.saturating_add(d.saturating_mul(i as u64)));
             let seg = dash_expand_at(&media_tpl, num, rep_id, rep.bandwidth, time);
             let u = if seg.starts_with("http") { seg } else { hls_abs(mpd_url, &seg) };
-            let part = dest.with_extension(format!("dashpart{i}"));
+            let part = sidecar(dest, &format!("dashpart{i}"));
             let client = client.clone();
             let opts = opts.clone();
             let shared = shared.clone();
             let limiter = limiter.clone();
             let sem = sem.clone();
-            handles.push(tokio::spawn(async move {
+            handles.spawn(async move {
                 let _permit = sem.acquire_owned().await.map_err(|e| anyhow!("semaphore: {e}"))?;
                 if shared.cancelled.load(Ordering::SeqCst) {
                     return Err(anyhow!("cancelled"));
@@ -8831,32 +8946,34 @@ async fn dash_rep_download(
                 shared.downloaded.fetch_add(blob.len() as u64, Ordering::SeqCst);
                 limiter.consume(blob.len() as u64).await;
                 Ok::<(), anyhow::Error>(())
-            }));
+            });
         }
         let mut first_err: Option<anyhow::Error> = None;
-        for h in handles {
-            match h.await {
+        while let Some(res) = handles.join_next().await {
+            match res {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     if first_err.is_none() {
                         first_err = Some(e);
+                        handles.abort_all();
                     }
                 }
                 Err(e) => {
-                    if first_err.is_none() {
+                    if first_err.is_none() && !e.is_cancelled() {
                         first_err = Some(anyhow!("segment task: {e}"));
+                        handles.abort_all();
                     }
                 }
             }
         }
         if let Some(e) = first_err {
             for i in 0..n {
-                let _ = tokio::fs::remove_file(dest.with_extension(format!("dashpart{i}"))).await;
+                let _ = tokio::fs::remove_file(sidecar(dest, &format!("dashpart{i}"))).await;
             }
             return Err(e);
         }
         for i in 0..n {
-            let part = dest.with_extension(format!("dashpart{i}"));
+            let part = sidecar(dest, &format!("dashpart{i}"));
             let mut f = tokio::fs::File::open(&part).await.map_err(|_| {
                 anyhow!("segment {i} missing after download — retry the download")
             })?;
@@ -9165,7 +9282,7 @@ async fn single_stream(
     let mut restarted_416 = false;
     loop {
         attempt += 1;
-        let len_before = tokio::fs::metadata(dest.with_extension("dcpart"))
+        let len_before = tokio::fs::metadata(sidecar(dest, "dcpart"))
             .await
             .map(|m| m.len())
             .unwrap_or(0);
@@ -9211,7 +9328,7 @@ async fn single_stream(
                     // restart from zero once (never resume a 416 twice).
                     restarted_416 = true;
                     restarts += 1;
-                    let _ = tokio::fs::remove_file(dest.with_extension("dcpart")).await;
+                    let _ = tokio::fs::remove_file(sidecar(dest, "dcpart")).await;
                     shared.downloaded.store(0, Ordering::SeqCst);
                     if let Ok(mut g) = shared.part_done.lock() {
                         if let Some(slot) = g.first_mut() {
@@ -9224,7 +9341,7 @@ async fn single_stream(
                 // Attempts append, so file growth == progress. A SHRUNK file
                 // means the server ignored our Range (200) and we truncated:
                 // count it as a restart, not silent progress.
-                let len_after = tokio::fs::metadata(dest.with_extension("dcpart"))
+                let len_after = tokio::fs::metadata(sidecar(dest, "dcpart"))
                     .await
                     .map(|m| m.len())
                     .unwrap_or(0);
@@ -9256,7 +9373,7 @@ async fn single_stream_once(
     // Resume support: continue from the existing .dcpart file, but ONLY
     // when it is bound to this exact URL+total (see ResumeMeta). A stale
     // prefix from another URL is discarded, never resumed into this file.
-    let tmp = dest.with_extension("dcpart");
+    let tmp = sidecar(dest, "dcpart");
     let known_total = if shared.has_total.load(Ordering::SeqCst) {
         Some(shared.total.load(Ordering::SeqCst))
     } else {
@@ -9315,6 +9432,25 @@ async fn single_stream_once(
 
     // If server ignored our Range, restart from 0.
     let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let cr_parsed = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range_hdr);
+    if is_partial {
+        if let Some((cr_start, _, _)) = cr_parsed {
+            if cr_start != start_at {
+                if cr_start == 0 {
+                    start_at = 0;
+                    shared.downloaded.store(0, Ordering::SeqCst);
+                } else {
+                    return Err(anyhow!(
+                        "server returned unexpected Content-Range start {cr_start} (expected {start_at})"
+                    ));
+                }
+            }
+        }
+    }
     if !is_partial && start_at > 0 {
         start_at = 0;
         shared.downloaded.store(0, Ordering::SeqCst);
@@ -9328,9 +9464,13 @@ async fn single_stream_once(
     } else if start_at > 0 || resp.status() == reqwest::StatusCode::OK {
         shared.resumable.store(false, Ordering::SeqCst);
     }
-    // Adopt server-advertised total when we didn't have one.
+    // Adopt server-advertised total when we didn't have one (prefer Content-Range `/TOTAL`
+    // over `content_length()`, since a CDN may cap a 206 reply to a 1 MiB chunk).
     if !shared.has_total.load(Ordering::SeqCst) {
-        if let Some(len) = resp.content_length() {
+        if let Some((_, _, Some(cr_total))) = cr_parsed {
+            shared.total.store(cr_total, Ordering::SeqCst);
+            shared.has_total.store(true, Ordering::SeqCst);
+        } else if let Some(len) = resp.content_length() {
             shared.total.store(len.saturating_add(start_at), Ordering::SeqCst);
             shared.has_total.store(true, Ordering::SeqCst);
         }
@@ -9450,7 +9590,7 @@ async fn single_stream_once(
             }
         }
     }
-    tokio::fs::rename(&tmp, dest)
+    replace_rename(&tmp, dest)
         .await
         .map_err(|e| anyhow!(io_message(&e)))?;
     Ok(())
@@ -9480,7 +9620,7 @@ async fn chunked_stream(
     shared: Arc<SharedState>,
     limiter: std::sync::Arc<RateLimiter>,
 ) -> Result<()> {
-    let tmp = dest.with_extension("dcpart");
+    let tmp = sidecar(dest, "dcpart");
     let max_retries = opts.max_retries.max(1);
     let stall_timeout = (opts.timeout_secs.max(15)).min(120);
     // Bind resume state first: a prefix from another URL is discarded here,
@@ -9642,7 +9782,7 @@ async fn chunked_stream(
             "connection ended early (got {got} of {total} bytes) — resuming"
         ));
     }
-    tokio::fs::rename(&tmp, dest)
+    replace_rename(&tmp, dest)
         .await
         .map_err(|e| anyhow!(io_message(&e)))?;
     Ok(())
@@ -9681,9 +9821,23 @@ async fn chunked_once(
         );
     }
     let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let mut to_skip = if is_partial { 0 } else { offset };
     if !is_partial {
         shared.resumable.store(false, Ordering::SeqCst);
     } else {
+        if let Some((cr_start, _, _)) = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_hdr)
+        {
+            if cr_start > offset {
+                return Err(anyhow!(
+                    "server returned Content-Range start {cr_start} past requested offset {offset}"
+                ));
+            }
+            to_skip = offset - cr_start;
+        }
         shared.resumable.store(true, Ordering::SeqCst);
     }
     // Kept for the short error below: a zero-byte range with a 200/empty
@@ -9698,8 +9852,6 @@ async fn chunked_once(
             .open(tmp)
             .await?,
     );
-    // Bytes to skip when slicing a 200 response down to our window.
-    let mut to_skip = if is_partial { 0 } else { offset };
     let mut to_take = want;
     let mut wrote = 0u64;
     let mut stream = resp.bytes_stream();
@@ -9840,7 +9992,7 @@ async fn segmented(
     let job = dce::Job::new(url, dest.clone())
         .size_hint(Some(total), true)
         .work_dir(work_dir())
-        .resume_key(dest.to_string_lossy())
+        .resume_key(url)
         .mirrors(opts.mirrors.clone());
     run_dce(dl, job, url, total, &shared, &opts.log_key).await.map(|_| ())
 }
@@ -9915,21 +10067,27 @@ async fn run_dce(
     let progress = Arc::new(dce::Progress::default());
     let control = Arc::new(dce::Control::default());
     let done = Arc::new(AtomicBool::new(false));
-    let bridge = {
+    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let bridge = AbortOnDrop({
         let (progress, control, shared, done) = (progress.clone(), control.clone(), shared.clone(), done.clone());
         tokio::spawn(async move {
             loop {
                 sync_engine_progress(&progress, &control, &shared, total);
-                if done.load(Ordering::SeqCst) {
+                if done.load(Ordering::SeqCst) || shared.cancelled.load(Ordering::SeqCst) {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         })
-    };
+    });
     let result = dl.download(job, progress.clone(), control.clone()).await;
     done.store(true, Ordering::SeqCst);
-    let _ = bridge.await;
+    drop(bridge);
     sync_engine_progress(&progress, &control, shared, total);
     match result {
         Ok(out) => {
@@ -10266,10 +10424,10 @@ mod tests {
         cleanup_completed_resume(&dest);
         assert!(meta.exists()); // interrupted, no finished file
         std::fs::write(&dest, "complete").unwrap();
-        std::fs::write(dest.with_extension("dcpart"), "partial").unwrap();
+        std::fs::write(sidecar(&dest, "dcpart"), "partial").unwrap();
         cleanup_completed_resume(&dest);
         assert!(meta.exists()); // active partial data still needs its binding
-        std::fs::remove_file(dest.with_extension("dcpart")).unwrap();
+        std::fs::remove_file(sidecar(&dest, "dcpart")).unwrap();
         cleanup_completed_resume(&dest);
         assert!(!meta.exists());
         assert!(dest.exists());
@@ -10420,7 +10578,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dc_meta_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let dest = dir.join("v.mp4");
-        let part = dest.with_extension("dcpart");
+        let part = sidecar(&dest, "dcpart");
         let url_a = "https://cdn.example/v.mp4?tok=a";
         let url_b = "https://cdn.example/v.mp4?tok=b";
 
@@ -10452,7 +10610,7 @@ mod tests {
         assert!(read_resume_meta(&dest).is_some());
 
         // Split change (1 -> 4 conns): segmented parts dropped.
-        let p0 = dest.with_extension("dcpart0");
+        let p0 = sidecar(&dest, "dcpart0");
         std::fs::write(&p0, vec![7u8; 10]).unwrap();
         assert_eq!(resume_offset(&dest, "dcpart", url_a, Some(1000), 4), 0);
         assert!(!p0.exists());
@@ -11491,7 +11649,7 @@ mod tests {
 
         // 3. Resume into chunked: stale prefix is continued, not rewritten.
         let dest = dir.join("fbresume.bin");
-        std::fs::write(dest.with_extension("dcpart"), &want[..100 * 1024]).unwrap();
+        std::fs::write(sidecar(&dest, "dcpart"), &want[..100 * 1024]).unwrap();
         let shared = Arc::new(SharedState::new());
         shared.total.store(LEN as u64, Ordering::SeqCst);
         shared.has_total.store(true, Ordering::SeqCst);
@@ -11827,7 +11985,7 @@ mod tests {
 
         // 2. Resume: stale .dcpart prefix must be continued, not rewritten.
         let dest = dir.join("resume.bin");
-        std::fs::write(dest.with_extension("dcpart"), &want[..100 * 1024]).unwrap();
+        std::fs::write(sidecar(&dest, "dcpart"), &want[..100 * 1024]).unwrap();
         download(format!("{base}/file"), dest.clone(), 1, matrix_opts(), Arc::new(SharedState::new()))
             .await
             .expect("resume");
@@ -11848,7 +12006,7 @@ mod tests {
 
         // 4. Server ignoring Range with a stale part restarts cleanly.
         let dest = dir.join("norange.bin");
-        std::fs::write(dest.with_extension("dcpart"), b"stale-partial").unwrap();
+        std::fs::write(sidecar(&dest, "dcpart"), b"stale-partial").unwrap();
         download(
             format!("{base}/norange"),
             dest.clone(),

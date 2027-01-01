@@ -269,6 +269,8 @@ pub fn install(new_dir: &Path, target: &Path) -> Result<usize> {
             let _ = std::fs::remove_file(c);
         }
         for (orig, bak) in moved.iter().rev() {
+            // Remove any partial destination written by a failed fs::copy before restoring.
+            let _ = std::fs::remove_file(orig);
             let _ = std::fs::rename(bak, orig);
         }
         return Err(e);
@@ -304,12 +306,29 @@ pub fn cleanup() {
         }
     }
     let _ = std::fs::remove_dir_all(work_dir());
-    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("download-craft-update"));
+    let tmp = std::env::temp_dir();
+    let _ = std::fs::remove_dir_all(tmp.join("download-craft-update"));
+    // Also remove PID-scoped update directories left by previous update runs.
+    if let Ok(entries) = std::fs::read_dir(&tmp) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("download-craft-update-") {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
 }
 
 /// Start the (new) program; it waits for this process to end first.
 pub fn relaunch() -> Result<()> {
-    let exe = std::env::current_exe()?;
+    let mut exe = std::env::current_exe()?;
+    // On Unix, current_exe() may follow /proc/self/exe to the renamed `.dcold` backup.
+    if let Some(s) = exe.to_str().and_then(|p| p.strip_suffix(OLD_SUFFIX)) {
+        let target = PathBuf::from(s);
+        if target.exists() {
+            exe = target;
+        }
+    }
     std::process::Command::new(&exe)
         .arg("--wait-pid")
         .arg(std::process::id().to_string())

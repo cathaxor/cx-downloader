@@ -36,6 +36,7 @@ Write-Host "Building Firefox XPI..." -ForegroundColor Green
 $firefoxBuildScript = Join-Path $repo "browser-extension\build-firefox.ps1"
 $xpiPath = Join-Path $dist "CXDownloader-Firefox-$version.xpi"
 & powershell -ExecutionPolicy Bypass -File $firefoxBuildScript -Out $xpiPath
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $xpiPath)) { throw "Firefox XPI build failed" }
 
 # 4. Stage Chromium Extension (clean, without test files)
 Write-Host "Staging Chromium Extension (Chrome, Edge, Brave, Opera, Vivaldi)..." -ForegroundColor Green

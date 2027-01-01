@@ -33,11 +33,22 @@ pub(crate) fn parse_content_range(v: &str) -> Option<(u64, u64, Option<u64>)> {
     let rest = v.trim().strip_prefix("bytes")?.trim_start();
     let (range, total) = rest.split_once('/')?;
     let (a, b) = range.trim().split_once('-')?;
+    let a: u64 = a.trim().parse().ok()?;
+    let b: u64 = b.trim().parse().ok()?;
+    if a > b {
+        return None;
+    }
     let total = match total.trim() {
         "*" => None,
-        t => Some(t.parse().ok()?),
+        t => {
+            let tot: u64 = t.parse().ok()?;
+            if b >= tot {
+                return None;
+            }
+            Some(tot)
+        }
     };
-    Some((a.trim().parse().ok()?, b.trim().parse().ok()?, total))
+    Some((a, b, total))
 }
 
 /// File name from a `Content-Disposition` header (`filename*=` preferred).
@@ -98,7 +109,7 @@ impl WorkerStat {
     fn new() -> Self {
         Self {
             bytes: AtomicU64::new(0),
-            active: AtomicBool::new(false),
+            active: AtomicBool::new(true),
             streaming: AtomicBool::new(false),
             restart: AtomicBool::new(false),
             started: Mutex::new(Instant::now()),
@@ -536,9 +547,19 @@ async fn run_once(
 fn spawn_worker(run: &Arc<Run>, set: &mut tokio::task::JoinSet<()>) {
     let id = {
         let mut stats = lock(&run.stats);
-        stats.push(Arc::new(WorkerStat::new()));
-        lock(&run.speeds).push(0.0);
-        stats.len() - 1
+        let mut speeds = lock(&run.speeds);
+        // Reuse an exited worker slot if available so stats/speeds Vecs never grow unboundedly.
+        if let Some(idx) = stats.iter().position(|s| !s.active.load(Ordering::SeqCst)) {
+            stats[idx] = Arc::new(WorkerStat::new());
+            if idx < speeds.len() {
+                speeds[idx] = 0.0;
+            }
+            idx
+        } else {
+            stats.push(Arc::new(WorkerStat::new()));
+            speeds.push(0.0);
+            stats.len() - 1
+        }
     };
     let live = run.live.fetch_add(1, Ordering::SeqCst) + 1;
     run.peak.fetch_max(live, Ordering::SeqCst);
@@ -686,6 +707,8 @@ async fn finish(run: &Arc<Run>) -> Result<Outcome, Error> {
     let head = file::read_head(&run.data, 512);
     let detected = sniff::sniff(&head);
     if detected == Some("html") && run.dl.config.reject_html && !run.dest_is_html {
+        let _ = tokio::fs::remove_file(&run.data).await;
+        let _ = tokio::fs::remove_file(&run.journal).await;
         return Err(Error::HtmlPage);
     }
     if tokio::fs::rename(&run.data, &run.job.dest).await.is_err() {
@@ -904,7 +927,7 @@ async fn fetch(
                         progressed: false,
                     });
                 }
-                expected = Some(b.saturating_sub(a) + 1);
+                expected = b.checked_sub(a).and_then(|d| d.checked_add(1));
                 run.learn(total, true)?;
             }
             None if pos == 0 => {

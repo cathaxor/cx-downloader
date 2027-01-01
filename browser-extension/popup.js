@@ -56,17 +56,17 @@ let hidden = { key: "", keys: new Set() };
 let shownKeys = [];
 async function loadHidden(tab) {
   hidden = { key: tab && tab.id !== undefined ? `hidden:${tab.id}` : "", keys: new Set(), url: (tab && tab.url) || "" };
-  if (!hidden.key || !chrome.storage.session) return;
+  if (!hidden.key || !api.storage || !api.storage.session) return;
   try {
-    const got = (await chrome.storage.session.get(hidden.key))[hidden.key];
+    const got = (await api.storage.session.get(hidden.key))[hidden.key];
     if (got && got.url === hidden.url) hidden.keys = new Set(got.keys || []);
   } catch (e) { /* session storage unavailable */ }
 }
 async function saveHidden() {
-  if (!hidden.key || !chrome.storage.session) return;
+  if (!hidden.key || !api.storage || !api.storage.session) return;
   try {
-    if (hidden.keys.size) await chrome.storage.session.set({ [hidden.key]: { url: hidden.url, keys: [...hidden.keys] } });
-    else await chrome.storage.session.remove(hidden.key);
+    if (hidden.keys.size) await api.storage.session.set({ [hidden.key]: { url: hidden.url, keys: [...hidden.keys] } });
+    else await api.storage.session.remove(hidden.key);
   } catch (e) { /* ignore */ }
 }
 

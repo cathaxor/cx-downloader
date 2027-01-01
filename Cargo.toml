@@ -1,6 +1,6 @@
 [package]
 name = "cx-downloader"
-version = "1.4.4"
+version = "1.4.5"
 edition = "2021"
 description = "CX Downloader — a fast, modern, offline-first download manager (egui GUI + CLI)"
 license = "MIT"
@@ -53,7 +53,7 @@ clap = { version = "4", features = ["derive"] }
 notify-rust = "4"
 rfd = "0.15"
 raw-window-handle = "0.6"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rustybuzz = "0.20.1"
 unicode-segmentation = "1.13.3"
 flate2 = "1"
@@ -67,7 +67,7 @@ unrar = "0.5"
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.32", features = ["wgpu"] }
 tray-icon = "0.20"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Networking_WinHttp", "Win32_System_Registry", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Networking_WinHttp", "Win32_System_Registry", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [target.'cfg(unix)'.dependencies]
 shlex = "2"

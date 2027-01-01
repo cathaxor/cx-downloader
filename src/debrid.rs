@@ -121,7 +121,13 @@ fn redact_secret(err: impl std::fmt::Display, secret: &str) -> String {
         }
     }
     if s.len() > 240 {
-        s.truncate(240);
+        let cut = s
+            .char_indices()
+            .take_while(|(i, _)| *i <= 240)
+            .last()
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        s.truncate(cut);
     }
     s
 }

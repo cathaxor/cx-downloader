@@ -8,7 +8,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -22,6 +22,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify version consistency
+        shell: bash
+        run: |
+          python -c '
+          import json, pathlib, re, os
+          v = pathlib.Path("VERSION").read_text().strip()
+          cargo = re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("Cargo.toml").read_text(), re.M).group(1)
+          mc = json.loads(pathlib.Path("browser-extension/manifest.json").read_text())["version"]
+          mf = json.loads(pathlib.Path("browser-extension/manifest-firefox.json").read_text())["version"]
+          assert v == cargo == mc == mf, f"Version mismatch: VERSION={v}, Cargo={cargo}, Chrome={mc}, Firefox={mf}"
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              assert ref == f"refs/tags/v{v}", f"Tag {ref} does not match VERSION {v}"
+          print(f"All versions synced at {v}")
+          '
       - name: Run browser extension tests
         shell: bash
         run: node --test browser-extension/*.test.js
@@ -31,8 +46,8 @@ jobs:
         shell: pwsh
         env:
           CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
-          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          AMO_JWT_ISSUER: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.AMO_JWT_ISSUER || '' }}
+          AMO_JWT_SECRET: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.AMO_JWT_SECRET || '' }}
         run: powershell -ExecutionPolicy Bypass -File scripts/package.ps1
       - uses: actions/upload-artifact@v4
         with:
@@ -71,8 +86,6 @@ jobs:
       - name: Package macOS Universal ZIP
         env:
           CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
-          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: python scripts/package.py --platform macos --arch Universal --binary /tmp/cx-downloader --ytdlp /tmp/yt-dlp
       - uses: actions/upload-artifact@v4
         with:
@@ -98,8 +111,6 @@ jobs:
       - name: Package DEB, RPM and AppImage
         env:
           CRX_PRIVATE_KEY_PEM: ${{ secrets.CRX_PRIVATE_KEY_PEM }}
-          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
           curl -fL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o /tmp/runtime-x86_64
           curl -fL --retry 3 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o /tmp/yt-dlp
@@ -118,6 +129,8 @@ jobs:
   release:
     needs: [windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
