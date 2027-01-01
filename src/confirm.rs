@@ -216,6 +216,9 @@ struct ConfirmApp {
     done: bool,
     exited: bool,
     notice: String,
+    /// When the URL already has a live `Completed` row in Finished, clicking
+    /// Download Again / Add Copy creates a fresh numbered copy instead of dead-ending.
+    duplicate_completed: Option<u64>,
     /// State for controls the concept does not show (dropdown + extras).
     cat_open: bool,
     /// Path field's recent-folders menu (same pattern as the category combo).
@@ -615,27 +618,53 @@ impl ConfirmApp {
         item.quality_pref = self.quality_pref.trim().to_string();
         item.duration_secs = self.duration_secs;
         item.expects_audio = self.expects_audio;
-        let id = match crate::model::append_to_queue(&mut item) {
+        let res = if self.duplicate_completed.is_some() {
+            crate::model::append_to_queue_copy(&mut item)
+        } else {
+            crate::model::append_to_queue(&mut item)
+        };
+        let id = match res {
             crate::model::AppendResult::Added(id) => {
                 save_remember_category(self.remember_path);
                 id
             }
             crate::model::AppendResult::AlreadyQueued(id) => {
-                // Not an error. The URL is already in the list; if the user
-                // asked to start it we wake that row, so this is never a dead
-                // end. Stay open so the notice is actually read. The notice
-                // names what really happens to the row.
                 use crate::model::Status;
-                self.notice = match crate::model::queued_status(id) {
-                    Some(Status::Completed) => format!("Already downloaded (#{id}) — see Finished."),
-                    Some(Status::Downloading) => format!("Already downloading (#{id})."),
+                match crate::model::queued_status(id) {
+                    Some(Status::Completed) => {
+                        // Finished row appeared while the dialog was open: honor
+                        // the user's explicit Download / Add click as a fresh copy.
+                        self.duplicate_completed = Some(id);
+                        match crate::model::append_to_queue_copy(&mut item) {
+                            crate::model::AppendResult::Added(new_id) => {
+                                save_remember_category(self.remember_path);
+                                new_id
+                            }
+                            crate::model::AppendResult::Error(e) => {
+                                self.notice = format!("Could not update the queue: {e}");
+                                return;
+                            }
+                            crate::model::AppendResult::AlreadyQueued(dup_id) => {
+                                self.notice = format!("Already downloaded (#{dup_id}) — see Finished.");
+                                return;
+                            }
+                        }
+                    }
+                    Some(Status::Downloading) => {
+                        self.notice = format!("Already downloading (#{id}).");
+                        return;
+                    }
                     _ if start => {
                         self.wake_targets(&[id]);
-                        format!("Already in the queue (#{id}) — starting it.")
+                        self.notice = format!("Already in the queue (#{id}) — starting it.");
+                        self.done = true;
+                        return;
                     }
-                    _ => format!("Already in the queue (#{id})."),
-                };
-                return;
+                    _ => {
+                        self.notice = format!("Already in the queue (#{id}).");
+                        return;
+                    }
+                }
             }
             crate::model::AppendResult::Error(e) => {
                 // Never close on a failed write: closing with a stale message
@@ -763,11 +792,19 @@ pub fn run() -> eframe::Result<()> {
     let prefs = load_prefs();
     let category = category_of(&filename).to_string();
     // A row that is still usable (queued/downloading/paused, or finished with
-    // its file present) is reported up front. A dead row (failed, or finished
-    // with the file gone) is refreshed by the capture instead, so the buttons
-    // never dead-end on a stale "already in queue".
+    // its file present) is reported accurately up front. When it is already
+    // Completed in Finished, switching the button to "Download Again" lets the
+    // user download a fresh numbered copy in one click instead of dead-ending.
+    let mut duplicate_completed = None;
     let initial_notice = match crate::model::queued_entry(url.trim(), &quality_pref) {
-        Some((id, false)) => format!("Already in the queue (#{id})."),
+        Some((id, false)) => match crate::model::queued_status(id) {
+            Some(crate::model::Status::Completed) => {
+                duplicate_completed = Some(id);
+                format!("Already in Finished (#{id}) — click Download Again for a new copy.")
+            }
+            Some(crate::model::Status::Downloading) => format!("Already downloading (#{id})."),
+            _ => format!("Already in the queue (#{id})."),
+        },
         _ => String::new(),
     };
 
@@ -816,6 +853,7 @@ pub fn run() -> eframe::Result<()> {
         done: false,
         exited: false,
         notice: initial_notice,
+        duplicate_completed,
         cat_open: false,
         recent_open: false,
         win_h: 0.0,
@@ -1347,7 +1385,17 @@ impl eframe::App for ConfirmApp {
             let a_b = ui.interact(add_r, egui::Id::new("popup-add"), egui::Sense::click());
             let d_b = ui.interact(dl_r, egui::Id::new("popup-start"), egui::Sense::click());
             let x_b = ui.interact(cancel_r, egui::Id::new("popup-cancel"), egui::Sense::click());
-            btn_flat(&p, add_r, a_b.hovered(), "Add");
+            let add_label = if self.duplicate_completed.is_some() {
+                "Add Copy"
+            } else {
+                "Add"
+            };
+            let dl_label = if self.duplicate_completed.is_some() {
+                "Download Again"
+            } else {
+                crate::i18n::t("Download")
+            };
+            btn_flat(&p, add_r, a_b.hovered(), add_label);
             let (bg, bd) = if d_b.hovered() {
                 (egui::Color32::from_rgb(0x3b, 0x82, 0xf6), egui::Color32::from_rgb(0x60, 0xa5, 0xfa))
             } else {
@@ -1357,7 +1405,7 @@ impl eframe::App for ConfirmApp {
             p.text(
                 dl_r.center(),
                 egui::Align2::CENTER_CENTER,
-                crate::i18n::t("Download"),
+                dl_label,
                 semi(13.0),
                 egui::Color32::WHITE,
             );

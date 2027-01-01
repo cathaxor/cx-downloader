@@ -5469,7 +5469,7 @@ impl CraftApp {
         item.overwrite_existing = false;
         item.quality_pref = self.add_quality.trim().to_string();
         item.total_bytes = self.probe_size.filter(|s| *s > 0);
-        if !self.persist_new_item(&mut item) {
+        if !self.persist_new_item_copy(&mut item) {
             self.push_log("Add copy: failed to persist download.");
             return;
         }
@@ -6061,11 +6061,13 @@ impl CraftApp {
         if let Ok(data) = std::fs::read_to_string(&path) {
             if let Ok(disk) = serde_json::from_str::<Vec<DownloadItem>>(data.trim_start_matches('\u{feff}')) {
                 for it in disk {
-                    // Same row = same id, or same URL at the same quality: one
-                    // page queued at 1080p and 720p is two downloads.
+                    // Same row = same id, or same non-completed URL at the same
+                    // quality. Never drop a new id created for Download Again /
+                    // Save as Copy alongside an older Completed row.
                     if items.iter().any(|d| {
                         d.id == it.id
-                            || (d.url == it.url
+                            || (!matches!(d.status, Status::Completed)
+                                && d.url == it.url
                                 && crate::model::same_quality(&d.quality_pref, &it.quality_pref))
                     }) {
                         continue;
@@ -6106,6 +6108,27 @@ impl CraftApp {
                 self.push_log(format!("Already queued as #{id}."));false
             }
             crate::model::AppendResult::Error(e) => { self.push_log(format!("Could not queue download: {e}"));false }
+        }
+    }
+
+    fn persist_new_item_copy(&mut self, item: &mut DownloadItem) -> bool {
+        let mut queued = item.clone();
+        match crate::model::append_to_queue_copy(&mut queued) {
+            crate::model::AppendResult::Added(id) => {
+                item.id = id;
+                item.filename = queued.filename;
+                self.next_id = self.next_id.max(id + 1);
+                self.known_ids.insert(id);
+                true
+            }
+            crate::model::AppendResult::AlreadyQueued(id) => {
+                self.push_log(format!("Already queued as #{id}."));
+                false
+            }
+            crate::model::AppendResult::Error(e) => {
+                self.push_log(format!("Could not queue copy: {e}"));
+                false
+            }
         }
     }
 
@@ -7630,8 +7653,13 @@ impl CraftApp {
                 }
                 continue;
             }
+            // Skip foreign rows that duplicate an already-active/queued/paused
+            // local row for the same URL+quality, while allowing new-id copies
+            // created via "Download Again" alongside older Completed entries.
             if self.downloads.iter().any(|d| {
-                d.url == it.url && crate::model::same_quality(&d.quality_pref, &it.quality_pref)
+                !matches!(d.status, Status::Completed)
+                    && d.url == it.url
+                    && crate::model::same_quality(&d.quality_pref, &it.quality_pref)
             }) {
                 continue;
             }

@@ -1528,6 +1528,42 @@ pub fn append_to_queue(item: &mut DownloadItem) -> AppendResult {
     append_to_queue_at(&path, item)
 }
 
+/// Explicitly append a brand-new download copy even when the same URL already
+/// exists in Finished (used by "Download Again" / "Save as Copy"). Never
+/// overwrites an existing row or file on disk: picks a free numbered filename
+/// (`name (1).ext`) when the destination path is already taken.
+pub fn append_to_queue_copy(item: &mut DownloadItem) -> AppendResult {
+    let _guard = fs_lock("queue");
+    if !_guard.owned() { return AppendResult::Error("Queue is busy; retry shortly".into()); }
+    let path = match config_dir() {
+        Some(d) => d.join("queue.json"),
+        None => return AppendResult::Error("no config directory".to_string()),
+    };
+    append_to_queue_copy_at(&path, item)
+}
+
+fn append_to_queue_copy_at(path: &std::path::Path, item: &mut DownloadItem) -> AppendResult {
+    let mut items = match read_queue_items(path) {
+        Ok(v) => v,
+        Err(e) => return AppendResult::Error(e),
+    };
+    let free = dest_free_of_queue(&items, &item.dest_path());
+    if let Some(name) = free.file_name() {
+        item.filename = name.to_string_lossy().to_string();
+    }
+    item.id = next_queue_id(path, &items);
+    item.status = Status::Queued;
+    item.downloaded_bytes = 0;
+    item.speed_bps = 0.0;
+    item.selected = false;
+    let id = item.id;
+    items.push(item.clone());
+    match write_queue(path, &items) {
+        Ok(()) => AppendResult::Added(id),
+        Err(e) => AppendResult::Error(e),
+    }
+}
+
 /// Add a download that already finished elsewhere (the browser extension's
 /// "Download in browser") as a Completed row, so it shows in the app's list
 /// with Open file / Open folder. A row for the same file is not added twice.
@@ -1954,6 +1990,47 @@ mod tests {
         assert_eq!(items[1].filename, "Video (1).mp4");
         // The same quality again is still a duplicate.
         assert_eq!(append_to_queue_at(&p, &mut item("720P")), AppendResult::AlreadyQueued(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_to_queue_copy_allows_redownloading_completed_url() {
+        let dir = std::env::temp_dir().join("dc_append_copy_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("queue.json");
+        let existing_file = dir.join("setup.exe");
+        std::fs::write(&existing_file, b"old-binary").unwrap();
+        let mut done = DownloadItem::new(
+            1,
+            "https://e.com/setup.exe".into(),
+            "setup.exe".into(),
+            dir.to_string_lossy().into(),
+            8,
+        );
+        done.status = Status::Completed;
+        done.downloaded_bytes = 10;
+        std::fs::write(&p, serde_json::to_string_pretty(&vec![done]).unwrap()).unwrap();
+
+        let mut redl = DownloadItem::new(
+            0,
+            "https://e.com/setup.exe".into(),
+            "setup.exe".into(),
+            dir.to_string_lossy().into(),
+            8,
+        );
+        // Default append_to_queue reports AlreadyQueued(1) because file exists…
+        assert_eq!(append_to_queue_at(&p, &mut redl), AppendResult::AlreadyQueued(1));
+        // …while explicit append_to_queue_copy queues a fresh numbered copy!
+        assert_eq!(append_to_queue_copy_at(&p, &mut redl), AppendResult::Added(2));
+        assert_eq!(redl.filename, "setup (1).exe");
+        let items = read_queue_items(&p).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, 1);
+        assert!(matches!(items[0].status, Status::Completed));
+        assert_eq!(items[1].id, 2);
+        assert!(matches!(items[1].status, Status::Queued));
+        assert_eq!(items[1].filename, "setup (1).exe");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
