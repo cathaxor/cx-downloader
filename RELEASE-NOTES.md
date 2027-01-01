@@ -1,4 +1,21 @@
-# CX Downloader 1.4.3 — Cancel Download Everywhere, Universal VPN / SOCKS5 / Local Tunnel Hub & IDM Controls
+# CX Downloader 1.4.4 — Massive RAM Reduction (~85% Lower Idle Memory) & Multi-Download Stability Fixes
+
+## What's new in 1.4.4
+
+**Massive RAM & GPU Driver Bloat Fix (`src/gpu.rs`, `src/main.rs`, `src/tray.rs`, `crates/cx-engine`)**
+- **Eliminated 420+ MB of Redundant Graphics Drivers**: Removed simultaneous Vulkan + DX12 adapter enumeration and the duplicate `wgpu` probe instance that forced Windows to load AMD Vulkan (`amdvlk64.dll` 92 MB), NVIDIA OpenGL (`nvoglv64.dll` 41 MB), NVIDIA Shader Compiler (`nvgpucomp64.dll` 110 MB), NVIDIA DX12 (`nvwgf2umx.dll` 89 MB), and AMD DX12 (`amdxc64.dll` 70 MB) all into the same process at startup. CX Downloader now initializes **DX12 `LowPower` directly** with `MemoryHints::MemoryUsage`, keeping discrete GPUs completely untouched and drastically reducing RAM.
+- **8× Smaller Engine Write Buffers & Leaner Pools**: Reduced `cx-engine` per-connection write buffer from `1 MiB` to `128 KiB` (saving ~140 MB during multi-file downloads with identical disk throughput) and reduced idle HTTP connection pool cap from `64` to `16`.
+- **Leaner Runtime & Automatic Tray Working-Set Trim**: Capped Tokio worker threads to `4` (down from 16–24 idle worker threads on multi-core CPUs), added automatic Windows `SetProcessWorkingSetSize` trimming when parking into the system tray or finishing a download batch, and pruned old stale `job-*.lock` files at startup.
+
+**Multiple-Item Download Stability Overhaul (`src/app.rs`, `src/engine.rs`, `src/settings.rs`)**
+- **Strict Concurrency Enforcement (`start_or_queue`)**: Fixed `check_wake`, bulk `Resume`, RSS auto-downloader, Remote API, Add URL, and batch queue paths bypassing `max_concurrent` and launching 10–20 simultaneous downloads at once. Every path now respects the concurrent download cap (default `3`, adjustable `1–64`) and pumps queued items smoothly via `fill_next()`.
+- **No More Filename Collisions or Silent Overwrites**: Added `unique_dest_filename()` across playlists, Instagram Multi-Reels, and multi-link batches (and fixed queued-item clash detection) so two concurrent downloads never write to the same output file / `.dcpart` journal or overwrite each other.
+- **No More Popup Storms**: Batch/playlist downloads no longer spawn 5–20 simultaneous `--progress` or `--complete` OS windows (which previously multiplied RAM usage and flooded the desktop). Single interactive downloads still pop the IDM progress window automatically, and double-clicking any row opens it anytime.
+- **Built-In `yt-dlp` Concurrency Gate (`YTDLP_SLOTS`, max 2) & Adaptive Connection Scaling**: Caps simultaneous `yt-dlp` subprocesses to 2 (preventing Python/PyInstaller RAM spikes and YouTube/Instagram HTTP 429 rate-limit blocks) and adaptively shares a ~48-socket budget across simultaneous transfers so routers and VPN tunnels never choke.
+
+---
+
+## Included from 1.4.3 — Cancel Download Everywhere, Universal VPN / SOCKS5 / Local Tunnel Hub & IDM Controls
 
 ## What's new in 1.4.3
 

@@ -544,9 +544,9 @@ impl EngineOpts {
             .user_agent(self.user_agent.clone())
             .redirect(redirect)
             .tcp_nodelay(true)
-            .pool_idle_timeout(std::time::Duration::from_secs(30))
-            .pool_max_idle_per_host(64)
-            .tcp_keepalive(std::time::Duration::from_secs(60));
+            .pool_idle_timeout(std::time::Duration::from_secs(15))
+            .pool_max_idle_per_host(16)
+            .tcp_keepalive(std::time::Duration::from_secs(45));
         if self.timeout_secs > 0 {
             // Connect timeout ONLY: reqwest's `timeout` limits the whole
             // transfer, which wrongly kills big files on slow links.
@@ -7529,6 +7529,31 @@ async fn download_with_ytdlp(
     shared.external_helper.store(true, Ordering::SeqCst);
     shared.ytdlp_tried.store(true, Ordering::SeqCst);
     wait_if_paused(shared).await?;
+    // Gate concurrent yt-dlp subprocesses to at most 2 at once: prevents
+    // Python/PyInstaller RAM spikes (~80 MB each) and YouTube/Instagram 429
+    // rate-limit blocks when downloading playlists or multiple Reels.
+    static YTDLP_SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let sem = YTDLP_SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)));
+    let _ytdlp_permit = match sem.try_acquire() {
+        Ok(p) => p,
+        Err(_) => {
+            shared.set_phase("Waiting for media slot…");
+            loop {
+                if shared.cancelled.load(Ordering::SeqCst) {
+                    return Err(anyhow!("cancelled"));
+                }
+                if let Ok(Ok(p)) = tokio::time::timeout(
+                    std::time::Duration::from_millis(250),
+                    sem.acquire(),
+                )
+                .await
+                {
+                    break p;
+                }
+            }
+        }
+    };
+    wait_if_paused(shared).await?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -7601,7 +7626,7 @@ async fn download_with_ytdlp(
         .arg("--socket-timeout")
         .arg(opts.timeout_secs.max(15).to_string())
         .arg("--concurrent-fragments")
-        .arg(connections.clamp(1, 16).to_string())
+        .arg(connections.clamp(1, 8).to_string())
         .arg("--merge-output-format")
         .arg("mp4")
         .arg("-f")

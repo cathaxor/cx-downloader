@@ -112,7 +112,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            connections: 32,
+            connections: 16,
             min_split: 1024 * 1024,
             max_request: None,
             stall_timeout: Duration::from_secs(30),
@@ -122,7 +122,7 @@ impl Default for Config {
             slow_restart_after: Some(Duration::from_secs(15)),
             slow_ratio: 0.2,
             reject_html: true,
-            write_buffer: 1024 * 1024,
+            write_buffer: 128 * 1024,
         }
     }
 }

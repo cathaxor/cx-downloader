@@ -90,13 +90,13 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--native-host") => return native_host::run(),
-        Some("--confirm-download") => return confirm::run(),
-        Some("--links") => return links::run(),
-        Some("--progress") => return progress::run(),
-        Some("--complete") => return complete::run(),
-        Some("--basket") => return basket::run_basket(),
-        Some("--settings") => return settings::run(),
-        Some("--mini") => return basket::run_mini(),
+        Some("--confirm-download") => { tray::schedule_startup_trim(); return confirm::run(); }
+        Some("--links") => { tray::schedule_startup_trim(); return links::run(); }
+        Some("--progress") => { tray::schedule_startup_trim(); return progress::run(); }
+        Some("--complete") => { tray::schedule_startup_trim(); return complete::run(); }
+        Some("--basket") => { tray::schedule_startup_trim(); return basket::run_basket(); }
+        Some("--settings") => { tray::schedule_startup_trim(); return settings::run(); }
+        Some("--mini") => { tray::schedule_startup_trim(); return basket::run_mini(); }
         _ => {}
     }
     // Started by a one-click update: wait for the old version to close,
@@ -151,12 +151,35 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    // Cap Tokio worker threads: async I/O handles 64+ concurrent downloads effortlessly
+    // on 4 worker threads, preventing 16-24 idle thread stacks on high-core CPUs.
     let rt = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .max_blocking_threads(12)
+            .thread_stack_size(1024 * 1024)
             .enable_all()
             .build()
             .expect("tokio runtime"),
     );
+    // Prune stale job-*.lock / audit-held-*.lock files (> 24h old) once at startup.
+    std::thread::spawn(|| {
+        if let Some(dir) = model::config_dir() {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                let cutoff = std::time::Duration::from_secs(24 * 3600);
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if (name.starts_with("job-") || name.starts_with("audit-held-")) && name.ends_with(".lock") {
+                        if let Ok(meta) = entry.metadata() {
+                            if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > cutoff) {
+                                let _ = std::fs::remove_file(entry.path());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
     // No OS caption: the app paints its own title bar (brand, menus, search,
     // update chip, window buttons — `main_window_titlebar.html`). Drag, resize,
     // snap and double-click still go through the OS (`StartDrag` / `BeginResize`).
@@ -171,6 +194,9 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
     let options = gpu::native_options(viewport);
+    // Schedule a background 3.5s post-startup working-set trim (independent of
+    // egui's repaint loop) to release untouched DXGI enumeration pages (~190 MB).
+    tray::schedule_startup_trim();
     // Site rules for the browser extension: newer ones from the project, at
     // most once a day, off the UI thread.
     std::thread::spawn(crate::native_host::refresh_site_rules);

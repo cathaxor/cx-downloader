@@ -2667,10 +2667,10 @@ impl CraftApp {
             add_url: String::new(),
             add_dir: dl_dir,
             add_file: String::new(),
-            add_conns: 32,
-            // 32 parallel ranges per file out of the box for maximum speed,
-            // while the fragile-CDN detector still collapses delicate hosts to one stream.
-            connections_default: 32,
+            add_conns: 16,
+            // 16 parallel ranges per file out of the box (adjustable up to 64),
+            // balancing maximum speed with low RAM and VPN/router stability.
+            connections_default: 16,
             speed_limit_kbps: 0,
             scheduler_enabled: false,
             scheduler_time: "02:00".to_string(),
@@ -2695,7 +2695,7 @@ impl CraftApp {
             col_w: Default::default(),
             col_shown: Vec::new(),
             list_hoff: 0.0,
-            max_concurrent: 5,
+            max_concurrent: 3,
         per_host_conns: 0,
             show_complete: true,
             sounds: false,
@@ -3216,7 +3216,7 @@ impl CraftApp {
                             self.downloads.push(item);
                             self.save_queue();
                             self.queue_running = true;
-                            self.start(id);
+                            self.start_or_queue(id);
                             self.push_log(format!("Remote: queued download #{id}"));
                         }
                     }
@@ -3297,7 +3297,8 @@ impl CraftApp {
                                 let id = item.id;
                                 self.downloads.retain(|d| d.id != id);
                                 self.downloads.push(item);
-                                self.start(id);
+                                self.queue_running = true;
+                                self.start_or_queue(id);
                                 added_count += 1;
                             }
                         }
@@ -4873,11 +4874,12 @@ impl CraftApp {
                 seq += 1;
                 let clean = crate::engine::sanitize_filename(&entry.title);
                 let base = if clean.is_empty() { "video" } else { &clean };
-                let fname = if self.video_playlist_number {
+                let raw_fname = if self.video_playlist_number {
                     format!("{seq:02} - {base}.{target_ext}")
                 } else {
                     format!("{base}.{target_ext}")
                 };
+                let fname = self.unique_dest_filename(&dir, &raw_fname);
                 let mut item = DownloadItem::new(
                     0,
                     entry.url.clone(),
@@ -4916,7 +4918,7 @@ impl CraftApp {
         if fname.is_empty() {
             fname = format!("{}.{target_ext}", meta.title);
         }
-        let fname = crate::engine::sanitize_filename(&fname);
+        let fname = self.unique_dest_filename(&dir, &crate::engine::sanitize_filename(&fname));
 
         let mut item = DownloadItem::new(
             0,
@@ -4943,7 +4945,7 @@ impl CraftApp {
 
         if autostart {
             self.queue_running = true;
-            self.start(id);
+            self.start_or_queue(id);
         }
     }
 
@@ -5479,7 +5481,7 @@ impl CraftApp {
         self.clear_add_credentials();
         if download {
             self.queue_running = true;
-            self.start(id);
+            self.start_or_queue(id);
         }
     }
 
@@ -5912,7 +5914,8 @@ impl CraftApp {
             crate::model::drop_resume_state(&dp);
             self.push_log(format!("Re-queued: {fname}"));
             if autostart {
-                self.start(id);
+                self.queue_running = true;
+                self.start_or_queue(id);
             }
             self.save_queue();
             return true;
@@ -5923,27 +5926,15 @@ impl CraftApp {
         let mut fname = crate::model::apply_rename_template(&self.rename_template, &fname, &url);
         let dir = self.save_dir_for(&fname);
         let mut dest = std::path::Path::new(&dir).join(&fname);
-        // A row that is running or paused keeps its download: a different
+        // A row that is running, queued, or paused keeps its download: a different
         // link that wants the same file name gets a numbered name instead.
         // Taking it over swapped the URL and deleted partial files mid-transfer.
         if let Some(pos) = crate::model::find_dest_clash(&self.downloads, &dest) {
             let busy = self.tasks.contains_key(&self.downloads[pos].id)
-                || matches!(self.downloads[pos].status, Status::Downloading | Status::Paused);
+                || matches!(self.downloads[pos].status, Status::Downloading | Status::Queued | Status::Paused);
             if busy && self.downloads[pos].url != url {
-                let free = crate::model::conflict_free_dest(&dest);
-                let taken = |p: &std::path::Path| self.downloads.iter().any(|d| d.dest_path() == p);
-                let mut n = 1;
-                let mut cand = free;
-                while taken(&cand) && n < 1000 {
-                    let stem = dest.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                    let ext = dest.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-                    cand = std::path::Path::new(&dir).join(format!("{stem} ({n}){ext}"));
-                    n += 1;
-                }
-                if let Some(name) = cand.file_name() {
-                    fname = name.to_string_lossy().to_string();
-                }
-                dest = cand;
+                fname = self.unique_dest_filename(&dir, &fname);
+                dest = std::path::Path::new(&dir).join(&fname);
             }
         }
         // Same file, fresh URL (re-capture): refresh in place instead of a
@@ -5963,7 +5954,8 @@ impl CraftApp {
             self.downloads[pos].status = Status::Queued;
             self.push_log(format!("Refreshed link: {fname}"));
             if autostart {
-                self.start(id);
+                self.queue_running = true;
+                self.start_or_queue(id);
             }
             self.save_queue();
             return true;
@@ -5984,7 +5976,8 @@ impl CraftApp {
         self.downloads.retain(|d|d.id!=id);
         self.downloads.push(item);
         if autostart {
-            self.start(id);
+            self.queue_running = true;
+            self.start_or_queue(id);
         }
         self.save_queue();
         true
@@ -6181,6 +6174,82 @@ impl CraftApp {
             }
         }
 
+    /// Ensure a newly queued filename never collides with any active/queued/paused
+    /// item in the same folder (or existing file on disk), preventing two concurrent
+    /// downloads from writing to the exact same file / `.dcpart` journal.
+    fn unique_dest_filename(&self, dir: &str, filename: &str) -> String {
+        let dir_p = std::path::Path::new(dir);
+        let initial = dir_p.join(filename);
+        let taken = |cand: &std::path::Path| {
+            cand.exists()
+                || self.downloads.iter().any(|d| {
+                    let dp = d.dest_path();
+                    if cfg!(windows) {
+                        dp.to_string_lossy().eq_ignore_ascii_case(&cand.to_string_lossy())
+                    } else {
+                        dp == cand
+                    }
+                })
+        };
+        if !taken(&initial) {
+            return filename.to_string();
+        }
+        let stem = initial
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "download".to_string());
+        let ext = initial
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        for n in 1..10_000 {
+            let candidate_name = format!("{stem} ({n}){ext}");
+            if !taken(&dir_p.join(&candidate_name)) {
+                return candidate_name;
+            }
+        }
+        filename.to_string()
+    }
+
+    /// Start download `id` immediately if a concurrent slot is available; otherwise
+    /// keep it cleanly `Queued` so `fill_next()` starts it automatically as soon as
+    /// a running download finishes (prevents multi-download socket/RAM storms).
+    fn start_or_queue(&mut self, id: u64) {
+        if self.tasks.contains_key(&id) {
+            return;
+        }
+        let Some(qname) = self.downloads.iter().find(|d| d.id == id).map(|d| self.queue_of(d)) else {
+            return;
+        };
+        let cap = if qname.is_empty() {
+            self.max_concurrent.max(1)
+        } else {
+            self.queues
+                .iter()
+                .find(|q| q.name == qname)
+                .map(|q| q.max.max(1))
+                .unwrap_or_else(|| self.max_concurrent.max(1))
+        };
+        let active = self
+            .tasks
+            .keys()
+            .filter(|tid| {
+                self.downloads
+                    .iter()
+                    .any(|d| d.id == **tid && self.queue_of(d) == qname)
+            })
+            .count();
+        if active < cap {
+            self.start(id);
+        } else if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            if !matches!(d.status, Status::Completed | Status::Downloading) {
+                d.status = Status::Queued;
+            }
+            self.save_queue();
+        }
+    }
+
     fn start(&mut self, id: u64) {
         let idx = match self.downloads.iter().position(|d| d.id == id) {
             Some(i) => i,
@@ -6189,12 +6258,13 @@ impl CraftApp {
         if self.tasks.contains_key(&id) {
             return;
         }
-        // IDM-style: a download that begins gets its own progress window, no
-        // matter which path started it (Add dialog, capture popup, Redownload,
-        // Resume, Start Queue, retry-all). The window claims a per-download
-        // slot, so a start while one is already open never stacks duplicates,
-        // while a window the user closed comes straight back on Retry.
-        Self::spawn_progress(id);
+        // Only auto-pop the standalone progress window when starting a single
+        // download (0 already active): batch/playlist downloads stay cleanly in
+        // the main window instead of spawning 5-20 separate GUI processes and
+        // eating hundreds of MB of RAM. Double-clicking any row opens it anytime.
+        if self.tasks.is_empty() {
+            Self::spawn_progress(id);
+        }
         // The live limit is the task's only cap: make it current first.
         self.refresh_speed_limit();
         let item = self.downloads[idx].clone();
@@ -6208,7 +6278,16 @@ impl CraftApp {
             .store(item.downloaded_bytes, Ordering::SeqCst);
         let url = item.url.clone();
         let dest = item.dest_path();
-        let conns = item.connections;
+        // Adaptive connection scaling when multiple downloads run simultaneously:
+        // a single download gets its full connection count, while concurrent batch
+        // downloads share a ~48-socket budget (min 4 per file) to avoid router/VPN
+        // saturation, 429 throttling, and RAM spikes.
+        let active_total = self.tasks.len() + 1;
+        let conns = if active_total > 1 {
+            item.connections.min((48 / active_total).max(4)).max(1)
+        } else {
+            item.connections.max(1)
+        };
         let mut opts = EngineOpts {
             // The global limit is applied live through `global_limit` (see
             // refresh_speed_limit), not frozen into the task at start.
@@ -6491,19 +6570,18 @@ impl CraftApp {
             if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
                 d.status = Status::Downloading;
             }
-            // The window may have been closed while the transfer sat paused:
-            // reopening is cheap and a live one is left alone by its slot.
-            Self::spawn_progress(id);
+            if self.tasks.len() <= 1 {
+                Self::spawn_progress(id);
+            }
             self.push_log(format!("Resumed #{id}"));
             self.save_queue();
         } else if let Some(d) = self.downloads.iter().find(|d| d.id == id) {
             if matches!(d.status, Status::Paused | Status::Queued | Status::Failed(_)) {
                 if let Some(dd) = self.downloads.iter_mut().find(|d| d.id == id) {
-                    if matches!(dd.status, Status::Failed(_)) {
-                        dd.status = Status::Queued;
-                    }
+                    dd.status = Status::Queued;
                 }
-                self.start(id);
+                self.queue_running = true;
+                self.start_or_queue(id);
             }
         }
     }
@@ -7146,9 +7224,9 @@ impl CraftApp {
                 }
                 if let Some((name, path)) = finished_info {
                     self.on_download_finished(&name, &path);
-                    // IDM pops its "Download complete" dialog for a finished
-                    // transfer (the dialog's own checkbox switches it off).
-                    if self.show_complete {
+                    // Pop standalone "Download complete" dialog when no other batch
+                    // transfers are still streaming (avoids flooding 10-20 popups).
+                    if self.show_complete && self.tasks.is_empty() {
                         Self::spawn_complete(id);
                     }
                 }
@@ -7172,7 +7250,11 @@ impl CraftApp {
             self.speed_hist.retain(|id, _| live.contains(id));
             self.phases.retain(|id, _| live.contains(id));
         }
+        let was_active = !self.tasks.is_empty();
         self.fill_next();
+        if self.had_active && !was_active && self.tasks.is_empty() {
+            crate::tray::trim_memory();
+        }
         self.maybe_finish_action();
     }
 
@@ -7604,7 +7686,7 @@ impl CraftApp {
             match status {
                 Some(Status::Queued) if !self.tasks.contains_key(&id) => {
                     self.queue_running = true;
-                    self.start(id);
+                    self.start_or_queue(id);
                 }
                 // A dialog that found the row Paused asks to start it: resume,
                 // or its "starting it" notice promised something that never
@@ -8202,6 +8284,21 @@ impl eframe::App for CraftApp {
                 crate::tray::show();
             }
         }
+        // One-shot working-set trim 4 seconds after launch: flushes untouched
+        // DXGI adapter-enumeration pages (e.g. idle discrete GPU driver DLLs)
+        // out of RAM immediately while keeping the active window responsive.
+        {
+            static STARTUP_AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            static STARTUP_TRIMMED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            let t0 = STARTUP_AT.get_or_init(Instant::now);
+            if !STARTUP_TRIMMED.load(std::sync::atomic::Ordering::Relaxed)
+                && t0.elapsed() >= std::time::Duration::from_secs(4)
+                && !STARTUP_TRIMMED.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                crate::tray::trim_memory();
+            }
+        }
         // Manual pointer routing: snapshot input, then match layout rects
         // recorded below (process_hits runs after all layout, topmost first).
         self.man.begin(ctx);
@@ -8284,18 +8381,28 @@ impl eframe::App for CraftApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
-        let tick_ms = if crate::tray::is_parked() {
-            if self.tasks.is_empty() { 3000 } else { 1000 }
-        } else if !self.tasks.is_empty()
-            || self.helper_busy
-            || self.selfupd_rx.is_some()
-            || self.update_busy
-        {
-            250
+        let is_idle = self.tasks.is_empty()
+            && !self.helper_busy
+            && self.selfupd_rx.is_none()
+            && !self.update_busy
+            && !self.video_analyzing
+            && !self.probing;
+        crate::tray::set_idle(is_idle);
+        if crate::tray::is_parked() && is_idle {
+            // Deep tray sleep: 0 FPS DX12 (keepalive thread polls inbox/wake/cmd
+            // every 250ms in pure Rust and wakes the window immediately on work).
+            ctx.request_repaint_after(std::time::Duration::from_secs(60));
         } else {
-            2000
-        };
-        ctx.request_repaint_after(std::time::Duration::from_millis(tick_ms));
+            let tick_ms = if crate::tray::is_parked() {
+                1000
+            } else if !is_idle {
+                250
+            } else {
+                // Idle visible window: keep repaint interval gentle so RAM/CPU stay near 0
+                5000
+            };
+            ctx.request_repaint_after(std::time::Duration::from_millis(tick_ms));
+        }
 
         // theme (re-applied when the user switches it, and while "system"
         // follows the OS: the resolved key carries the OS's answer)
@@ -11921,7 +12028,7 @@ impl CraftApp {
         self.clear_add_credentials();
         if download {
             self.queue_running = true;
-            self.start(id);
+            self.start_or_queue(id);
         }
     }
 

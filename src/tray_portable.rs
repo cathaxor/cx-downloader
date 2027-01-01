@@ -49,6 +49,9 @@ pub fn set_hwnd(_: isize) {}
 pub fn is_parked() -> bool {
     false
 }
+pub fn set_idle(_idle: bool) {}
+pub fn schedule_startup_trim() {}
+pub fn trim_memory() {}
 pub fn quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }

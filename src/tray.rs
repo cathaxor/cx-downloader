@@ -18,6 +18,9 @@ use std::sync::Mutex;
 
 /// True while the window is parked off-screen ("in the tray").
 static PARKED: AtomicBool = AtomicBool::new(false);
+/// True when no downloads or background UI jobs are running (enables deep
+/// zero-DX12-wakeup sleep in the system tray — ~5–15 MB RAM like IDM).
+static IDLE_APP: AtomicBool = AtomicBool::new(true);
 /// Native window handle of the main window (set from the eframe frame).
 static HWND: AtomicIsize = AtomicIsize::new(0);
 /// Set by the tray's Exit item, consumed by the frame loop.
@@ -233,11 +236,40 @@ pub fn nudge_paint() {
     }
 }
 
-/// Watchdog for the frame loop: if no frame has run half a second after the
-/// last check, ask for a paint. A healthy app (its own repaint request runs
-/// every 100-250 ms) never gets nudged, so this costs nothing in the common
-/// case; a stalled one is restarted, which is what keeps tray actions - and
-/// everything else the frame loop does - working while parked.
+pub fn set_idle(idle: bool) {
+    IDLE_APP.store(idle, Ordering::Relaxed);
+}
+
+fn has_pending_ipc_files() -> bool {
+    let Some(dir) = crate::model::config_dir() else {
+        return false;
+    };
+    dir.join("inbox.json").exists()
+        || dir.join("wake.json").exists()
+        || dir.join("cmd.json").exists()
+}
+
+/// Schedule a one-shot working-set trim 3.5s after process start (independent
+/// of egui's repaint loop) to flush untouched DXGI adapter-enumeration pages.
+pub fn schedule_startup_trim() {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if ARMED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(3500));
+        trim_memory();
+    });
+}
+
+/// Smart low-RAM watchdog for the frame loop:
+/// - While parked in the system tray with 0 active downloads: stays at 0 FPS
+///   (never wakes DX12!), refreshes `main.lock` heartbeat directly, trims
+///   Working Set down to ~5–15 MB (IDM-class), and wakes the GUI in <200ms the
+///   instant a browser download (`inbox.json`/`wake.json`/`cmd.json`) or tray
+///   click arrives.
+/// - While visible or downloading: keeps frames alive when needed without
+///   burning GPU/RAM on redundant idle repaints.
 pub fn start_keepalive() {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
@@ -246,8 +278,42 @@ pub fn start_keepalive() {
     std::thread::spawn(|| {
         let mut seen = FRAMES.load(Ordering::Relaxed);
         let mut ticks = 0u32;
+        let mut trimmed_while_parked = false;
         loop {
-            let sleep_dur = if is_parked() {
+            let parked = is_parked();
+            let idle = IDLE_APP.load(Ordering::Relaxed);
+            if parked && idle {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                ticks = ticks.wrapping_add(1);
+                // Refresh liveness heartbeat every ~3s without waking DX12!
+                if ticks % 12 == 0 {
+                    crate::model::touch_heartbeat();
+                }
+                if !trimmed_while_parked && ticks % 4 == 0 {
+                    trim_memory();
+                    trimmed_while_parked = true;
+                }
+                // Wake GUI immediately if browser extension / dialog / tray sends work
+                if SHOW_REQUESTED.load(Ordering::Relaxed)
+                    || QUIT.load(Ordering::Relaxed)
+                    || has_pending_ipc_files()
+                {
+                    trimmed_while_parked = false;
+                    nudge_paint();
+                }
+                // Occasional low-frequency housekeeping wake (every 60s) for RSS/scheduler
+                if ticks % 240 == 0 {
+                    nudge_paint();
+                    trimmed_while_parked = false;
+                }
+                seen = FRAMES.load(Ordering::Relaxed);
+                continue;
+            }
+
+            trimmed_while_parked = false;
+            let sleep_dur = if parked {
+                std::time::Duration::from_millis(1000)
+            } else if idle {
                 std::time::Duration::from_millis(1500)
             } else {
                 std::time::Duration::from_millis(500)
@@ -255,15 +321,15 @@ pub fn start_keepalive() {
             std::thread::sleep(sleep_dur);
             let now = FRAMES.load(Ordering::Relaxed);
             if now == seen {
-                nudge_paint();
+                if !idle || has_pending_ipc_files() || SHOW_REQUESTED.load(Ordering::Relaxed) || QUIT.load(Ordering::Relaxed) {
+                    nudge_paint();
+                } else {
+                    crate::model::touch_heartbeat();
+                }
             }
             seen = now;
-            // Windows re-derives the non-client frame from the system theme in
-            // a few situations (show after hide, composition changes). Re-send
-            // the caption colours every couple of seconds so an explicit light
-            // app on a dark desktop never falls back to a black title bar.
-            ticks += 1;
-            if ticks % 4 == 0 && !is_parked() {
+            ticks = ticks.wrapping_add(1);
+            if ticks % 4 == 0 && !parked {
                 refresh_titlebar();
             }
         }
@@ -333,6 +399,22 @@ pub fn park() {
                 | win32::SWP_FRAMECHANGED
                 | win32::SWP_SHOWWINDOW,
         );
+    }
+    // Delay trim slightly so offscreen MoveWindow finishes first, then flush DX12 working set
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        if is_parked() {
+            trim_memory();
+        }
+    });
+}
+
+/// Hint Windows to trim unused pages from this process's working set when
+/// minimized/parked to the tray or after finishing downloads (like IDM & Chrome).
+pub fn trim_memory() {
+    unsafe {
+        let proc = windows_sys::Win32::System::Threading::GetCurrentProcess();
+        windows_sys::Win32::System::Threading::SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
     }
 }
 

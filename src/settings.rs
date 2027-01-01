@@ -149,8 +149,8 @@ impl Default for Settings {
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| crate::model::default_download_dir().to_string_lossy().into_owned()),
             category_folders: true,
-            connections_default: 32,
-            max_concurrent: 8,
+            connections_default: 16,
+            max_concurrent: 3,
             speed_limit_kbps: 0,
             user_agent: String::new(),
             proxy_mode: "auto".to_string(),
@@ -854,6 +854,16 @@ impl eframe::App for SettingsApp {
         }
         if !self.centered && crate::model::center_window(ctx, egui::vec2(640.0, 520.0)) {
             self.centered = true;
+        }
+        {
+            static SETTINGS_T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            static SETTINGS_TRIMMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SETTINGS_TRIMMED.load(std::sync::atomic::Ordering::Relaxed)
+                && SETTINGS_T0.get_or_init(std::time::Instant::now).elapsed() >= std::time::Duration::from_secs(3)
+                && !SETTINGS_TRIMMED.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                crate::tray::trim_memory();
+            }
         }
         // The helpers' status is asked for when the pane is first opened,
         // together with a check against their latest releases (the app's own

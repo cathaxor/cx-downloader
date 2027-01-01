@@ -650,6 +650,16 @@ impl eframe::App for ProgressApp {
         if self.recenter && crate::model::center_window(ctx, egui::vec2(PG_W, want_h)) {
             self.recenter = false;
         }
+        {
+            static PROG_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            static PROG_TRIMMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !PROG_TRIMMED.load(std::sync::atomic::Ordering::Relaxed)
+                && PROG_T0.get_or_init(Instant::now).elapsed() >= Duration::from_secs(3)
+                && !PROG_TRIMMED.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                crate::tray::trim_memory();
+            }
+        }
 
         let item = self.item.clone();
         egui::CentralPanel::default()
