@@ -1,6 +1,6 @@
-# CX Downloader 1.4.5 — Full Security, Stability, Tray, Proxy/VPN, Installer & Extension Bug-Fix Release
+# CX Downloader v2.0.0 — Major Stable Release (Ultra-Low RAM, Full Audit Hardening, Universal VPN/SOCKS5 & Zero-Conflict Extension)
 
-## What's new in 1.4.5
+## What's new in v2.0.0
 
 **Deep Tray Sleep, GPU Compatibility & Queue Fixes (`src/tray.rs`, `src/gpu.rs`, `src/app.rs`, `src/progress.rs`, `src/remote.rs`)**
 - **Instant Tray Left-Click / Double-Click Wake**: Registered `TrayIconEvent::set_event_handler` alongside the menu handler so waking CX Downloader from 0 FPS Deep Tray Sleep (~3–10 MB RAM) is instant on left-click or double-click.
