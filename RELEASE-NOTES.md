@@ -1,4 +1,22 @@
-# CX Downloader v2.0.0 — Major Stable Release (Ultra-Low RAM, Full Audit Hardening, Universal VPN/SOCKS5 & Zero-Conflict Extension)
+# CX Downloader v2.0.1 — Quiet Tray Notifications, 1-Click Download Again & Stability Polish
+
+## What's new in v2.0.1
+
+- **Zero Notification Spam by Default (`src/app.rs`, `src/settings.rs`, `browser-extension/background.js`)**:
+  - Removed the recurring *"CX Downloader is still running — In the tray…"* Windows toast when closing or minimizing to the system tray.
+  - Added an opt-in **Show Windows desktop notifications (tray toasts)** toggle in **Settings → General** (default **OFF**), silencing routine *Download finished*, *Queue finished*, *Download failed*, *Extracted*, *Checksum*, and *Update* OS toasts while keeping critical Windows Defender **Threat Detected!** alerts active.
+  - Changed the browser extension's **Browser notification when done** (`notify_done`) default to **OFF** to eliminate duplicate Chrome/Edge/Firefox Windows notifications.
+- **1-Click "Download Again" & Working "Save as Copy" (`src/model.rs`, `src/confirm.rs`, `src/app.rs`)**:
+  - Re-downloading a URL that already exists in **Finished** no longer dead-ends with *"Already downloaded — see Finished."* — the **Download File Info** dialog now switches directly to **`Download Again`** / **`Add Copy`** and saves a fresh numbered copy (`name (1).ext`) in one click.
+  - Fixed the main window's **Save as Copy**, `merge_queue_from_disk()`, and `save_queue()` so fresh copies are never skipped when an older `Completed` entry shares the same URL.
+- **Batch Popup, BOM & Lock Cleanup Fixes (`src/app.rs`, `src/complete.rs`, `src/main.rs`, `src/model.rs`)**:
+  - Guarded the standalone **"Download complete"** popup against mid-batch triggers while queued items are still waiting (`!has_queued`).
+  - Added UTF-8 BOM tolerance to `complete.rs::read_item()` via `read_queue_items()`.
+  - Tightened startup pruning of stale `job-*.lock` (> 1h) and `audit-held-*.lock` (> 60s) files in `%APPDATA%\cx_downloader`.
+
+---
+
+## Included from v2.0.0 — Major Stable Release (Ultra-Low RAM, Full Audit Hardening, Universal VPN/SOCKS5 & Zero-Conflict Extension)
 
 ## What's new in v2.0.0
 

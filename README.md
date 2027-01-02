@@ -24,29 +24,29 @@
 </p>
 
 <p>
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-Setup-2.0.0.exe">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-Setup-2.0.1.exe">
     <img src="https://img.shields.io/badge/Download-Windows%20Setup%20(.exe)-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Download CX Downloader Windows Setup EXE">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-2.0.0-windows-x64.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-2.0.1-windows-x64.zip">
     <img src="https://img.shields.io/badge/Windows-Portable%20(.zip)-334155?style=for-the-badge&logo=windows&logoColor=white" alt="Download CX Downloader Windows Portable ZIP">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-2.0.0-macos-Universal.zip">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-2.0.1-macos-Universal.zip">
     <img src="https://img.shields.io/badge/Download-macOS%20Universal-111827?style=for-the-badge&logo=apple&logoColor=white" alt="Download CX Downloader for macOS">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.0">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.1">
     <img src="https://img.shields.io/badge/Download-Linux%20(DEB%2FRPM%2FAppImage)-d97706?style=for-the-badge&logo=linux&logoColor=white" alt="Download CX Downloader for Linux">
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-Extension-Chrome-Edge-2.0.0.crx">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-Extension-Chrome-Edge-2.0.1.crx">
     <img src="https://img.shields.io/badge/Extension%20(.crx)-Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-2563eb?style=flat-square&logo=googlechrome&logoColor=white" alt="Download Chrome Edge Brave CRX3 Browser Extension">
   </a>
   &nbsp;
-  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-Firefox-2.0.0.xpi">
+  <a href="https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-Firefox-2.0.1.xpi">
     <img src="https://img.shields.io/badge/Extension%20(.xpi)-Firefox-ea580c?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Download Firefox XPI Browser Extension">
   </a>
   &nbsp;
@@ -58,7 +58,7 @@
 <sub>
   <a href="#-why-cx-downloader">Highlights</a> ·
   <a href="#-cx-downloader-vs-idm-internet-download-manager">Compare with IDM</a> ·
-  <a href="#-whats-new-in-v200">What's New</a> ·
+  <a href="#-whats-new-in-v201">What's New</a> ·
   <a href="#-vpn-socks5--tunnel-support">VPN &amp; SOCKS5</a> ·
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-install--setup">Download &amp; Install</a> ·
@@ -107,7 +107,7 @@ Looking for a **free Internet Download Manager (IDM) alternative**, a modern **M
     </td>
     <td width="50%" valign="top">
       <h3>🖥️ Ultra-Lightweight (0% dGPU) &amp; Privacy-First</h3>
-      Prioritizes integrated GPUs so NVIDIA/AMD cards stay at <b>0% VRAM</b>, and runs smoothly on old PCs or VMs with <b>CPU Software Mode</b>. 100% free MIT open source, zero telemetry, zero ads, silent <b>Windows Defender Auto-Scan</b>, and <b>394 automated tests</b>.
+      Prioritizes integrated GPUs so NVIDIA/AMD cards stay at <b>0% VRAM</b>, and runs smoothly on old PCs or VMs with <b>CPU Software Mode</b>. 100% free MIT open source, zero telemetry, zero ads, silent <b>Windows Defender Auto-Scan</b>, and <b>395 automated tests</b>.
     </td>
   </tr>
 </table>
@@ -133,13 +133,14 @@ Looking for a **free Internet Download Manager (IDM) alternative**, a modern **M
 
 ---
 
-## ✨ What's New in `v2.0.0`
+## ✨ What's New in `v2.0.1`
 
-> **CX Downloader v2.0.0 — Major Stable Release: ~3–10 MB Idle Tray RAM, 0% Discrete GPU, Full Security & Protocol Audit Fixes, Universal VPN/SOCKS5/IPv6 & Zero-Conflict Extension**
+> **CX Downloader v2.0.1 — Quiet Tray & OS Notifications, 1-Click "Download Again", ~3–10 MB Idle RAM, 0% Discrete GPU & Full Audit Hardening**
 
+- **Zero Notification Spam & 1-Click "Download Again"**: Silenced *"CX Downloader is still running"* and routine Windows/browser completion toasts by default (opt-in toggles in Settings, keeping critical Defender Threat alerts active); re-downloading a Finished URL now offers instant 1-click **`Download Again`** / **`Add Copy`** instead of blocking; prevented mid-batch "Download complete" popup floods and cleaned stale lock files.
 - **IDM-Class Ultra-Low RAM (~3–10 MB Idle) & Instant Tray Wake**: Eliminated 420+ MB of redundant Vulkan/NVIDIA/AMD graphics drivers via direct DX12 `LowPower` + automatic OpenGL fallback for legacy Windows/Wine, cut engine write buffers 8× (`1 MiB → 128 KiB`), added 0 FPS Deep Tray Sleep with instant 0ms left-click/double-click/settings/clipboard/remote wake, and capped Tokio workers to 4.
 - **Full Core Engine, Proxy/VPN/IPv6 & Protocol Hardening**: Eliminated UTF-8 slicing panics, hardened RFC 3986 proxy credentials & IPv6 handshakes, fixed BitTorrent UDP proxy leaks & SSRF peer filtering, switched `.dcpart`/`.dcmeta` sidecars to collision-free suffix naming, added `Content-Range` + ZIP CRC-32 bomb protection, enabled WebP thumbnails, and fixed single Instagram Reel permalink handling.
-- **Rock-Solid Multi-Downloading, Installer & Browser Extension**: Strictly enforced `max_concurrent` across all queue/batch paths with collision-free naming (`unique_dest_filename`), zero-lock upgrades & clean uninstalls (unregistering `NativeMessagingHosts` before `taskkill`), Web Worker/Service Worker sniffing, Incognito/Firefox Container cookie scoping, and 394 passing automated tests.
+- **Rock-Solid Multi-Downloading, Installer & Browser Extension**: Strictly enforced `max_concurrent` across all queue/batch paths with collision-free naming (`unique_dest_filename`), zero-lock upgrades & clean uninstalls (unregistering `NativeMessagingHosts` before `taskkill`), Web Worker/Service Worker sniffing, Incognito/Firefox Container cookie scoping, and 395 passing automated tests.
 
 📄 Read the complete changelog (including `v1.4.3` Cancel Everywhere & Universal VPN/SOCKS5 Hub) in **[RELEASE-NOTES.md](RELEASE-NOTES.md)**.
 
@@ -206,12 +207,12 @@ CX Downloader is engineered to work seamlessly behind any VPN or proxy tunnel wi
 
 | Platform | Package | Installation |
 | :--- | :--- | :--- |
-| **Windows 10/11** *(Recommended)* | [`CXDownloader-Setup-2.0.0.exe`](https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-Setup-2.0.0.exe) | Run the standalone GUI Setup Wizard — embeds `cx-downloader.exe`, offline-ready `yt-dlp.exe`, drag-and-drop `.crx` & `.xpi` extensions, auto-installs missing `FFmpeg` + `Deno`, and sets up shortcuts & primary browser integration. |
-| **Windows 10/11** *(Portable)* | [`CXDownloader-2.0.0-windows-x64.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-2.0.0-windows-x64.zip) | Extract anywhere and double-click `cx-downloader.exe` — zero installation required. |
-| **macOS 12+** *(Universal)* | [`CXDownloader-2.0.0-macos-Universal.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v2.0.0/CXDownloader-2.0.0-macos-Universal.zip) | Drag **CX Downloader.app** to Applications (Apple Silicon + Intel). |
-| **Ubuntu / Debian / Mint** | [`cx-downloader_2.0.0_amd64.deb`](https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.0) | `sudo apt install ./cx-downloader_2.0.0_amd64.deb` |
-| **Fedora / RHEL / openSUSE** | [`cx-downloader-2.0.0-1.x86_64.rpm`](https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.0) | `sudo dnf install ./cx-downloader-2.0.0-1.x86_64.rpm` |
-| **Other Linux (x86-64)** | [`CXDownloader-2.0.0-x86_64.AppImage`](https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.0) | `chmod +x CXDownloader-2.0.0-x86_64.AppImage && ./CXDownloader-2.0.0-x86_64.AppImage` |
+| **Windows 10/11** *(Recommended)* | [`CXDownloader-Setup-2.0.1.exe`](https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-Setup-2.0.1.exe) | Run the standalone GUI Setup Wizard — embeds `cx-downloader.exe`, offline-ready `yt-dlp.exe`, drag-and-drop `.crx` & `.xpi` extensions, auto-installs missing `FFmpeg` + `Deno`, and sets up shortcuts & primary browser integration. |
+| **Windows 10/11** *(Portable)* | [`CXDownloader-2.0.1-windows-x64.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-2.0.1-windows-x64.zip) | Extract anywhere and double-click `cx-downloader.exe` — zero installation required. |
+| **macOS 12+** *(Universal)* | [`CXDownloader-2.0.1-macos-Universal.zip`](https://github.com/cathaxor/cx-downloader/releases/download/v2.0.1/CXDownloader-2.0.1-macos-Universal.zip) | Drag **CX Downloader.app** to Applications (Apple Silicon + Intel). |
+| **Ubuntu / Debian / Mint** | [`cx-downloader_2.0.1_amd64.deb`](https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.1) | `sudo apt install ./cx-downloader_2.0.1_amd64.deb` |
+| **Fedora / RHEL / openSUSE** | [`cx-downloader-2.0.1-1.x86_64.rpm`](https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.1) | `sudo dnf install ./cx-downloader-2.0.1-1.x86_64.rpm` |
+| **Other Linux (x86-64)** | [`CXDownloader-2.0.1-x86_64.AppImage`](https://github.com/cathaxor/cx-downloader/releases/tag/v2.0.1) | `chmod +x CXDownloader-2.0.1-x86_64.AppImage && ./CXDownloader-2.0.1-x86_64.AppImage` |
 
 > Your queue, rules, and settings are stored safely in `%APPDATA%\cx_downloader` (Windows), `~/Library/Application Support/cx_downloader` (macOS), or `~/.config/cx_downloader` (Linux) and carry over automatically across upgrades.
 
@@ -236,7 +237,7 @@ No Chrome Web Store or Edge Add-ons upload is required — the extension ships d
 2. **Mozilla Firefox (Permanent Signed `.xpi` Support)**:
    - Add-on ID: `cx-downloader@cathaxor.github.io`.
    - When signed via Mozilla AMO Unlisted (`AMO_JWT_ISSUER` + `AMO_JWT_SECRET`), CX Downloader opens `CXDownloader-Firefox.xpi` directly in Firefox for permanent 1-click installation (survives restarts).
-   - Unsigned builds open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `CXDownloader-Firefox-2.0.0.xpi` (or `browser-extension-firefox/manifest.json`).
+   - Unsigned builds open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `CXDownloader-Firefox-2.0.1.xpi` (or `browser-extension-firefox/manifest.json`).
 
 **Extension Highlights:**
 - **IDM-Style Seamless Hand-Off**: Browser downloads are paused while handed to CX Downloader (along with cookies, referer, headers, and form `POST` body) and resumed cleanly in the browser if the app declines or isn't running. Hold **Alt** while clicking any link to keep it in the browser.

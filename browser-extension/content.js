@@ -8,8 +8,8 @@
   // rejects messages from any other version with a "reload this tab"
   // error, so a stale script can never fail mysteriously.
   const EXT_VER = (() => {
-    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "2.0.0"; }
-    catch (e) { return "2.0.0"; }
+    try { return (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "2.0.1"; }
+    catch (e) { return "2.0.1"; }
   })();
   // Promise-style calls (the `await api.*` one below) go through this handle
   // so one file serves both engines: Firefox exposes the promise-returning
