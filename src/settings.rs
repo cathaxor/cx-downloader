@@ -47,6 +47,7 @@ struct Settings {
     extract_delete: bool,
     /// Pop the standalone "Download complete" dialog when a transfer ends.
     show_complete: bool,
+    desktop_notifications: bool,
     // Engine
     save_dir: String,
     category_folders: bool,
@@ -145,6 +146,7 @@ impl Default for Settings {
             extract_into_folder: true,
             extract_delete: false,
             show_complete: true,
+            desktop_notifications: false,
             save_dir: dirs::download_dir()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| crate::model::default_download_dir().to_string_lossy().into_owned()),
@@ -194,7 +196,7 @@ impl Default for Settings {
             capture_skip_sites: String::new(),
             capture_min_kb: "0".to_string(),
             capture_skip_key: "alt".to_string(),
-            notify_done: true,
+            notify_done: false,
             browser_fallback: true,
             youtube_engine: "auto".to_string(),
             logins: Vec::new(),
@@ -277,6 +279,9 @@ fn load() -> Settings {
     }
     if let Some(b) = g("show_complete").and_then(|x| x.as_bool()) {
         s.show_complete = b;
+    }
+    if let Some(b) = g("desktop_notifications").and_then(|x| x.as_bool()) {
+        s.desktop_notifications = b;
     }
     if let Some(b) = g("category_folders").and_then(|x| x.as_bool()) {
         s.category_folders = b;
@@ -458,6 +463,7 @@ fn save(s: &mut Settings) -> bool {
     set(obj, "extract_delete", s.extract_delete.into());
     set(obj, "ffmpeg_custom_path", s.ffmpeg_custom_path.clone().into());
     set(obj, "show_complete", s.show_complete.into());
+    set(obj, "desktop_notifications", s.desktop_notifications.into());
     set(obj, "save_dir", s.save_dir.clone().into());
     set(obj, "category_folders", s.category_folders.into());
     set(obj, "connections_default", (s.connections_default as u64).into());
@@ -2957,6 +2963,15 @@ impl SettingsApp {
                 ui,
                 &mut s.show_complete,
                 "Show the \u{201c}Download complete\u{201d} dialog",
+                14.0,
+                11.5,
+                true,
+            );
+            ui.add_space(1.0);
+            checkbox(
+                ui,
+                &mut s.desktop_notifications,
+                "Show Windows desktop notifications (tray toasts)",
                 14.0,
                 11.5,
                 true,

@@ -162,14 +162,22 @@ fn main() -> eframe::Result<()> {
             .build()
             .expect("tokio runtime"),
     );
-    // Prune stale job-*.lock / audit-held-*.lock files (> 24h old) once at startup.
+    // Prune stale job-*.lock (> 1h) and audit-held-*.lock (> 60s) files once at startup.
     std::thread::spawn(|| {
         if let Some(dir) = model::config_dir() {
             if let Ok(entries) = std::fs::read_dir(dir) {
-                let cutoff = std::time::Duration::from_secs(24 * 3600);
+                let job_cutoff = std::time::Duration::from_secs(3600);
+                let audit_cutoff = std::time::Duration::from_secs(60);
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    if (name.starts_with("job-") || name.starts_with("audit-held-")) && name.ends_with(".lock") {
+                    let cutoff = if name.starts_with("job-") && name.ends_with(".lock") {
+                        Some(job_cutoff)
+                    } else if name.starts_with("audit-held-") && name.ends_with(".lock") {
+                        Some(audit_cutoff)
+                    } else {
+                        None
+                    };
+                    if let Some(cutoff) = cutoff {
                         if let Ok(meta) = entry.metadata() {
                             if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > cutoff) {
                                 let _ = std::fs::remove_file(entry.path());

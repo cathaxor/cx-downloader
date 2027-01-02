@@ -2354,7 +2354,10 @@ mod audit_lock_tests {
         let second=fs_lock(&name);
         assert!(!second.owned(),"a live owner's lock must never expire");
         drop(second);drop(first);
-        assert!(fs_lock(&name).owned());
+        let third = fs_lock(&name);
+        assert!(third.owned());
+        drop(third);
+        let _ = std::fs::remove_file(&path);
     }
 }
 

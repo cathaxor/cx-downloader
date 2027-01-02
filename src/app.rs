@@ -2437,6 +2437,7 @@ pub struct CraftApp {
     /// Pop the standalone "Download complete" dialog when a download finishes.
     /// Its own "Don't show this dialog again" checkbox clears this.
     show_complete: bool,
+    desktop_notifications: bool,
     /// Sounds for finished / failed downloads (Settings -> Storage).
     sounds: bool,
     queue_running: bool,
@@ -2698,6 +2699,7 @@ impl CraftApp {
             max_concurrent: 3,
         per_host_conns: 0,
             show_complete: true,
+            desktop_notifications: false,
             sounds: false,
             stats_line: String::new(),
             queues: Vec::new(),
@@ -3386,6 +3388,7 @@ impl CraftApp {
                 "max_concurrent": self.max_concurrent,
                 "per_host_conns": self.per_host_conns,
                 "show_complete": self.show_complete,
+                "desktop_notifications": self.desktop_notifications,
                 "timeout_secs": self.timeout_secs,
                 "max_retries": self.max_retries,
                 "user_agent": self.user_agent,
@@ -3495,6 +3498,9 @@ impl CraftApp {
                     }
                     if let Some(b) = g("show_complete").and_then(|x| x.as_bool()) {
                         self.show_complete = b;
+                    }
+                    if let Some(b) = g("desktop_notifications").and_then(|x| x.as_bool()) {
+                        self.desktop_notifications = b;
                     }
                     if let Some(n) = g("timeout_secs").and_then(|x| x.as_u64()) {
                         self.timeout_secs = n.clamp(5, 3600);
@@ -4427,12 +4433,16 @@ impl CraftApp {
                     ) =>
                 {
                     self.push_log(format!("Verify #{id}: OK (SHA-256 matches)."));
-                    notify("CX Downloader — checksum OK", &format!("#{id} verified"));
+                    if self.desktop_notifications {
+                        notify("CX Downloader — checksum OK", &format!("#{id} verified"));
+                    }
                 }
                 Ok(actual) => {
                     let short = if actual.len() > 16 { &actual[..16] } else { &actual[..] };
                     self.push_log(format!("Verify #{id}: MISMATCH (file starts {short}…)."));
-                    notify("CX Downloader — checksum mismatch", &format!("#{id} does not match"));
+                    if self.desktop_notifications {
+                        notify("CX Downloader — checksum mismatch", &format!("#{id} does not match"));
+                    }
                 }
                 Err(e) => self.push_log(format!("Verify #{id}: failed ({e:#}).")),
             }
@@ -5722,16 +5732,6 @@ impl CraftApp {
 
     fn park_to_tray(&mut self) {
         crate::tray::park();
-        // Say where the window went the first time, or a vanish reads as a
-        // crash (the tray icon is easy to miss). Once per run.
-        static HID_HINT: std::sync::atomic::AtomicBool =
-            std::sync::atomic::AtomicBool::new(false);
-        if !HID_HINT.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            notify(
-                "CX Downloader is still running",
-                "In the tray — left-click its icon to reopen, right-click for Exit.",
-            );
-        }
     }
 
     /// One-shot opt-in update check against GitHub releases (P3.4, P5 asset).
@@ -5878,7 +5878,9 @@ impl CraftApp {
             .unwrap_or_else(|| "cx_downloader_update.zip".to_string());
         if self.queue_url(url, Some(fname.clone()), true, None) {
             self.push_log(format!("Downloading update: {fname}"));
-            notify("CX Downloader — update", &format!("Downloading {fname}"));
+            if self.desktop_notifications {
+                notify("CX Downloader — update", &format!("Downloading {fname}"));
+            }
         } else {
             self.push_log("Update already queued.");
         }
@@ -7234,10 +7236,12 @@ impl CraftApp {
                             if self.sounds {
                                 crate::platform::play_sound(false);
                             }
-                            notify(
-                                "CX Downloader — download failed",
-                                &format!("#{id}: {reason}"),
-                            );
+                            if self.desktop_notifications {
+                                notify(
+                                    "CX Downloader — download failed",
+                                    &format!("#{id}: {reason}"),
+                                );
+                            }
                         } else {
                             repaired_here = true;
                         }
@@ -7254,9 +7258,11 @@ impl CraftApp {
                 }
                 if let Some((name, path)) = finished_info {
                     self.on_download_finished(&name, &path);
-                    // Pop standalone "Download complete" dialog when no other batch
-                    // transfers are still streaming (avoids flooding 10-20 popups).
-                    if self.show_complete && self.tasks.is_empty() {
+                    // Pop standalone "Download complete" dialog only when no other
+                    // active or queued batch transfers remain (avoids mid-batch popup floods).
+                    let has_queued = self.queue_running
+                        && self.downloads.iter().any(|d| matches!(d.status, Status::Queued));
+                    if self.show_complete && self.tasks.is_empty() && !has_queued {
                         Self::spawn_complete(id);
                     }
                 }
@@ -7290,7 +7296,9 @@ impl CraftApp {
 
     /// Called with an immutable borrow-safe snapshot after a download completes.
     fn on_download_finished(&mut self, name: &str, path: &std::path::Path) {
-        notify("CX Downloader — download finished", name);
+        if self.desktop_notifications {
+            notify("CX Downloader — download finished", name);
+        }
         crate::model::record_finished_bytes(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
         self.stats_at = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap_or_else(Instant::now);
         if self.sounds {
@@ -7348,6 +7356,7 @@ impl CraftApp {
         let into_folder = self.extract_into_folder;
         let dest = crate::archive::destination(&first, into_folder);
         let delete = self.extract_delete && !manual;
+        let notify_on = self.desktop_notifications;
         let tx = self.conv_tx.clone();
         self.push_log(format!("Extracting {}…", vol.first));
         std::thread::spawn(move || {
@@ -7376,7 +7385,9 @@ impl CraftApp {
                         }
                         line += " — archive deleted";
                     }
-                    notify("CX Downloader — extracted", &shown);
+                    if notify_on {
+                        notify("CX Downloader — extracted", &shown);
+                    }
                     line
                 }
                 Err(e) => {
@@ -7384,7 +7395,9 @@ impl CraftApp {
                         // Only an empty folder this run created goes away.
                         let _ = std::fs::remove_dir(&dest);
                     }
-                    notify("CX Downloader — could not extract", &format!("{shown}: {e}"));
+                    if notify_on {
+                        notify("CX Downloader — could not extract", &format!("{shown}: {e}"));
+                    }
                     format!("Could not extract {shown}: {e}")
                 }
             };
@@ -7454,7 +7467,9 @@ impl CraftApp {
                 Err(e)=>self.push_log(format!("Queue finished; power action was not completed: {e}")),
             }
         }
-        notify("CX Downloader — queue finished", "All downloads completed.");
+        if self.desktop_notifications {
+            notify("CX Downloader — queue finished", "All downloads completed.");
+        }
         self.save_queue();
     }
 

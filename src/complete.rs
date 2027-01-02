@@ -78,8 +78,7 @@ fn at(o: egui::Pos2, x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
 }
 
 fn read_item(id: u64) -> Option<DownloadItem> {
-    let data = std::fs::read_to_string(config_dir()?.join("queue.json")).ok()?;
-    let items: Vec<DownloadItem> = serde_json::from_str(&data).ok()?;
+    let items = crate::model::read_queue_items(&config_dir()?.join("queue.json")).ok()?;
     items.into_iter().find(|d| d.id == id)
 }
 

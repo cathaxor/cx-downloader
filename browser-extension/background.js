@@ -100,7 +100,7 @@ async function settings() {
   if (typeof a.blockHosts === "string") s.blockHosts = a.blockHosts;
   if (extraBlocked.length) s.blockHosts = [s.blockHosts, ...extraBlocked].filter(Boolean).join(", ");
   s.captureTypes = typeof a.captureTypes === "string" ? a.captureTypes : "";
-  s.notify = a.notify !== false;
+  s.notify = a.notify === true;
   s.browserFallback = a.browserFallback !== false;
   s.skipKey = /^(alt|shift|off)$/.test(a.skipKey || "") ? a.skipKey : "alt";
   delete s.appPrefs;
